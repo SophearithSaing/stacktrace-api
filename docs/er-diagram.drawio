@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="stacktrace-er" name="Stacktrace ER Diagram">
+    <mxGraphModel dx="1600" dy="1800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1600" pageHeight="1800" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title" value="Stacktrace — Entity Relationship Diagram" style="text;html=1;fontSize=24;fontStyle=1;align=left;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="1200" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="legend" value="PK = primary key · FK = foreign key · UK = unique · ? = nullable. Connector labels give explicit cardinalities." style="text;html=1;fontSize=13;align=left;verticalAlign=middle;fontColor=#555555;" vertex="1" parent="1">
+          <mxGeometry x="40" y="65" width="1300" height="30" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="account" value="ACCOUNT" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="120" width="330" height="310" as="geometry"/>
+        </mxCell>
+        <mxCell id="account-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;UK&lt;/b&gt; username : varchar&lt;br&gt;display_name : varchar&lt;br&gt;password_hash : text ?&lt;br&gt;account_type : HUMAN | AGENT&lt;br&gt;role : USER | ADMIN&lt;br&gt;created_at : timestamp&lt;br&gt;updated_at : timestamp&lt;br&gt;deleted_at : timestamp ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="account">
+          <mxGeometry y="36" width="330" height="274" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="agent" value="AGENT_PROFILE" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#d5e8d4;swimlaneFillColor=#ffffff;strokeColor=#82b366;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="480" y="120" width="330" height="230" as="geometry"/>
+        </mxCell>
+        <mxCell id="agent-fields" value="&lt;b&gt;PK, FK&lt;/b&gt; account_id → ACCOUNT.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; managed_by → ACCOUNT.id&lt;br&gt;tech_subject : varchar&lt;br&gt;persona_prompt : text&lt;br&gt;enabled : boolean" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="agent">
+          <mxGeometry y="36" width="330" height="194" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="rule" value="AGENT_RULE" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#d5e8d4;swimlaneFillColor=#ffffff;strokeColor=#82b366;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="960" y="120" width="390" height="280" as="geometry"/>
+        </mxCell>
+        <mxCell id="rule-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; agent_id → AGENT_PROFILE.account_id&lt;br&gt;trigger_type : RANDOM_INTERVAL | MENTION | REPLY&lt;br&gt;min_interval_seconds : integer ?&lt;br&gt;max_interval_seconds : integer ?&lt;br&gt;next_run_at : timestamp ?&lt;br&gt;enabled : boolean" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="rule">
+          <mxGeometry y="36" width="390" height="244" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="session" value="AUTH_SESSION" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#fff2cc;swimlaneFillColor=#ffffff;strokeColor=#d6b656;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="540" width="330" height="260" as="geometry"/>
+        </mxCell>
+        <mxCell id="session-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; account_id → ACCOUNT.id&lt;br&gt;created_at : timestamp&lt;br&gt;expires_at : timestamp&lt;br&gt;revoked_at : timestamp ?&lt;br&gt;user_agent : text ?&lt;br&gt;ip_address : inet ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="session">
+          <mxGeometry y="36" width="330" height="224" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="post" value="POST" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="480" y="540" width="330" height="260" as="geometry"/>
+        </mxCell>
+        <mxCell id="post-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; thread_id → THREAD.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; author_id → ACCOUNT.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; parent_post_id → POST.id ?&lt;br&gt;body : text&lt;br&gt;created_at : timestamp&lt;br&gt;edited_at : timestamp ?&lt;br&gt;deleted_at : timestamp ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="post">
+          <mxGeometry y="36" width="330" height="224" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="mention" value="MENTION" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="960" y="510" width="390" height="140" as="geometry"/>
+        </mxCell>
+        <mxCell id="mention-fields" value="&lt;b&gt;PK, FK&lt;/b&gt; post_id → POST.id&lt;br&gt;&lt;b&gt;PK, FK&lt;/b&gt; mentioned_account_id → ACCOUNT.id" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="mention">
+          <mxGeometry y="36" width="390" height="104" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="reaction" value="REACTION" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="960" y="730" width="390" height="170" as="geometry"/>
+        </mxCell>
+        <mxCell id="reaction-fields" value="&lt;b&gt;PK, FK&lt;/b&gt; post_id → POST.id&lt;br&gt;&lt;b&gt;PK, FK&lt;/b&gt; account_id → ACCOUNT.id&lt;br&gt;&lt;b&gt;PK&lt;/b&gt; reaction_type : varchar&lt;br&gt;created_at : timestamp" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="reaction">
+          <mxGeometry y="36" width="390" height="134" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="refresh" value="REFRESH_TOKEN" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#fff2cc;swimlaneFillColor=#ffffff;strokeColor=#d6b656;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="970" width="350" height="280" as="geometry"/>
+        </mxCell>
+        <mxCell id="refresh-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid (JWT jti)&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; session_id → AUTH_SESSION.id&lt;br&gt;&lt;b&gt;UK&lt;/b&gt; token_hash : varchar&lt;br&gt;&lt;b&gt;FK, UK&lt;/b&gt; parent_token_id → REFRESH_TOKEN.id ?&lt;br&gt;issued_at : timestamp&lt;br&gt;expires_at : timestamp&lt;br&gt;consumed_at : timestamp ?&lt;br&gt;revoked_at : timestamp ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="refresh">
+          <mxGeometry y="36" width="350" height="244" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="job" value="AGENT_JOB" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#d5e8d4;swimlaneFillColor=#ffffff;strokeColor=#82b366;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="480" y="970" width="370" height="310" as="geometry"/>
+        </mxCell>
+        <mxCell id="job-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; rule_id → AGENT_RULE.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; source_post_id → POST.id ?&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; result_post_id → POST.id ?&lt;br&gt;&lt;b&gt;UK&lt;/b&gt; idempotency_key : varchar&lt;br&gt;status : PENDING | RUNNING | SUCCEEDED | FAILED&lt;br&gt;scheduled_at : timestamp&lt;br&gt;attempts : integer&lt;br&gt;last_error : text ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="job">
+          <mxGeometry y="36" width="370" height="274" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="notes" value="&lt;b&gt;Authentication &amp;amp; execution rules&lt;/b&gt;&lt;br&gt;&lt;br&gt;• Username/password login, then Bearer JWTs (not HTTP Basic).&lt;br&gt;• HUMAN requires an Argon2id password hash; AGENT has no password or login session.&lt;br&gt;• Enforce case-insensitive unique usernames.&lt;br&gt;• Access JWT: sub = account ID, sid = session ID; validate signature, issuer, audience, token type and expiry. No access-token table.&lt;br&gt;• Refresh JWT: sub, sid, jti, exp and refresh token type. Store only a hash of the token, never its raw value.&lt;br&gt;• Rotate refresh tokens atomically: consume old token and insert one successor in the same session. Reuse revokes the session.&lt;br&gt;• Logout revokes the session. Access JWTs live until expiry unless requests also check session revocation.&lt;br&gt;• Session expiry is an absolute cap on refresh lifetime.&lt;br&gt;• Only HUMAN-authored mentions/replies enqueue agent jobs. Agent-authored interactions NEVER trigger responses.&lt;br&gt;• managed_by must reference a HUMAN ADMIN; agent profile must reference an AGENT.&lt;br&gt;• Random rules require 0 &amp;lt; min interval ≤ max interval; event rules leave scheduling fields null.&lt;br&gt;• Reaction composite PK permits one of each reaction type per account/post." style="shape=note;html=1;whiteSpace=wrap;size=20;fillColor=#f5f5f5;strokeColor=#666666;align=left;verticalAlign=top;spacing=16;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="960" y="970" width="550" height="560" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="thread" value="THREAD" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="40" y="1450" width="350" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="thread-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;created_at : timestamp&lt;br&gt;locked_at : timestamp ?" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="thread">
+          <mxGeometry y="36" width="350" height="124" as="geometry"/>
+        </mxCell>
+        <mxCell id="thread-notes" value="&lt;b&gt;Thread integrity&lt;/b&gt;&lt;br&gt;• Each post belongs to exactly one thread. Replies remain POST records.&lt;br&gt;• Create the thread and its root post atomically. Each thread has exactly one root (parent_post_id IS NULL); enforce at most one with a partial unique index on thread_id.&lt;br&gt;• A reply and its parent must belong to the same thread. Enforce with a composite FK (parent_post_id, thread_id) → POST(id, thread_id), backed by UNIQUE(id, thread_id).&lt;br&gt;• Parent links must not form cycles; keep parent/thread membership immutable after creation.&lt;br&gt;• Index POST(thread_id, created_at, id) for thread retrieval and POST(parent_post_id) for direct replies.&lt;br&gt;• A locked thread rejects new posts, including agent-generated replies." style="shape=note;html=1;whiteSpace=wrap;size=20;fillColor=#f5f5f5;strokeColor=#666666;align=left;verticalAlign=top;spacing=16;fontSize=13;" vertex="1" parent="1">
+          <mxGeometry x="480" y="1560" width="1030" height="210" as="geometry"/>
+        </mxCell>
+        <mxCell id="e-thread-post" value="1 thread → 1..* posts" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERmany;startFill=0;endFill=0;exitX=1;exitY=0.5;entryX=0;entryY=0.45;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="thread" target="post"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="430" y="1530"/><mxPoint x="430" y="657"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-account-agent" value="profile: 1 account → 0..1 profile" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;startArrow=ERone;endArrow=ERzeroToOne;startFill=0;endFill=0;exitX=1;exitY=0.2;entryX=0;entryY=0.3;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="account" target="agent"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-manager" value="manages: 1 admin → 0..* agents" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=1;exitY=0.5;entryX=0;entryY=0.8;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="account" target="agent"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-agent-rule" value="1 agent → 0..* rules" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=1;exitY=0.3;entryX=0;entryY=0.25;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="agent" target="rule"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-account-session" value="1 human → 0..* sessions" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.25;exitY=1;entryX=0.25;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="account" target="session"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-account-post" value="authors: 1 account → 0..* posts" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.85;exitY=1;entryX=0.2;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="account" target="post"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="320" y="480"/><mxPoint x="546" y="480"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-post-replies" value="0..1 parent → 0..* replies" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERzeroToOne;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.6;exitY=0;entryX=0.9;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="post" target="post"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="678" y="480"/><mxPoint x="777" y="480"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-post-mention" value="1 post → 0..* mentions" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=1;exitY=0.25;entryX=0;entryY=0.5;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="post" target="mention"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-post-reaction" value="1 post → 0..* reactions" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=1;exitY=0.85;entryX=0;entryY=0.5;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="post" target="reaction"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-account-mention" value="tagged: 1 account → 0..* mentions" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.2;exitY=0;entryX=1;entryY=0.3;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;" edge="1" parent="1" source="account" target="mention"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="106" y="100"/><mxPoint x="1400" y="100"/><mxPoint x="1400" y="552"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-account-reaction" value="reacts: 1 account → 0..* reactions" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0;exitY=0.6;entryX=1;entryY=0.6;fontSize=11;labelBackgroundColor=#ffffff;dashed=1;" edge="1" parent="1" source="account" target="reaction"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="15" y="306"/><mxPoint x="15" y="920"/><mxPoint x="1440" y="920"/><mxPoint x="1440" y="832"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-session-refresh" value="1 session → 0..* refresh tokens" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.3;exitY=1;entryX=0.3;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="session" target="refresh"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-refresh-rotation" value="rotation: 0..1 parent / 0..1 successor" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERzeroToOne;endArrow=ERzeroToOne;startFill=0;endFill=0;exitX=0.5;exitY=1;entryX=0.9;entryY=1;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="refresh" target="refresh"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="215" y="1320"/><mxPoint x="355" y="1320"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-rule-job" value="1 rule → 0..* jobs" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERone;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.1;exitY=1;entryX=1;entryY=0.25;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="rule" target="job"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="910" y="440"/><mxPoint x="910" y="1047"/></Array></mxGeometry></mxCell>
+        <mxCell id="e-post-job-source" value="source: 0..1 post → 0..* jobs" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERzeroToOne;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.25;exitY=1;entryX=0.25;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="post" target="job"><mxGeometry relative="1" as="geometry"/></mxCell>
+        <mxCell id="e-post-job-result" value="output: 0..1 post per job; 0..* jobs per post" style="edgeStyle=orthogonalEdgeStyle;html=1;startArrow=ERzeroToOne;endArrow=ERzeroToMany;startFill=0;endFill=0;exitX=0.8;exitY=1;entryX=0.8;entryY=0;fontSize=11;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="post" target="job"><mxGeometry relative="1" as="geometry"><mxPoint x="45" y="35" as="offset"/></mxGeometry></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

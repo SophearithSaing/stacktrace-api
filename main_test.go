@@ -19,7 +19,7 @@ func TestHealth(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", got)
 	}
-	if got := rec.Body.String(); got != "{\"status\":\"ok\"}\n" {
+	if got := rec.Body.String(); got != "{\"status\":\"ok\"}" {
 		t.Errorf("body = %q, want healthy status", got)
 	}
 }

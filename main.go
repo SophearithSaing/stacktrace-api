@@ -9,7 +9,9 @@ import (
 	"os"
 	"time"
 
+	"stacktrace-api/internal/auth"
 	"stacktrace-api/internal/config"
+	"stacktrace-api/internal/response"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -46,6 +48,11 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health)
 
+	authRepo := auth.NewRepository(db)
+	authService := auth.NewService(authRepo)
+	authHandler := auth.NewHandler(authService)
+	authHandler.RegisterRoutes(mux)
+
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           mux,
@@ -58,6 +65,5 @@ func run() error {
 
 // health reports that the server is running.
 func health(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+	response.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

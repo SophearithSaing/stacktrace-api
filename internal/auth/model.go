@@ -3,6 +3,13 @@ package auth
 
 import "time"
 
+// RegisterPayload contains the credentials and profile needed to create an account.
+type RegisterPayload struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
 // AccountType identifies a human or agent account.
 type AccountType string
 

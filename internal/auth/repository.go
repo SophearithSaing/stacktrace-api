@@ -22,8 +22,8 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-// CreateAccount inserts a human USER account and returns its public fields.
-func (r *Repository) CreateAccount(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
+// createAccount inserts a human USER account and returns its public fields.
+func (r *Repository) createAccount(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
 	const query = `
 		INSERT INTO accounts (username, display_name, password_hash, account_type, role)
 		VALUES ($1, $2, $3, 'HUMAN', 'USER')

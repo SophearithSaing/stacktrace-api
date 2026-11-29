@@ -28,8 +28,8 @@ func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
 }
 
-// Register creates a human account without starting a login session.
-func (s *Service) Register(ctx context.Context, payload RegisterPayload) (Account, error) {
+// register creates a human account without starting a login session.
+func (s *Service) register(ctx context.Context, payload RegisterPayload) (Account, error) {
 	if !usernamePattern.MatchString(payload.Username) {
 		return Account{}, fmt.Errorf("%w: username must contain 3–32 letters, digits, or underscores", ErrInvalidRegistration)
 	}
@@ -42,7 +42,7 @@ func (s *Service) Register(ctx context.Context, payload RegisterPayload) (Accoun
 	}
 
 	hash := hashPassword(payload.Password)
-	return s.repo.CreateAccount(ctx, strings.ToLower(payload.Username), displayName, hash)
+	return s.repo.createAccount(ctx, strings.ToLower(payload.Username), displayName, hash)
 }
 
 // hashPassword encodes a salted Argon2id hash with its verification parameters.

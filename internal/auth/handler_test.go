@@ -14,7 +14,7 @@ func TestRegisterHandlerInvalidFields(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
 		strings.NewReader(`{"username":"alice","display_name":"Alice","password":"short"}`))
-	handler.Register(rec, req)
+	handler.register(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", rec.Code)
 	}
@@ -48,7 +48,7 @@ func TestRegisterHandlerInvalidJSON(t *testing.T) {
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(body))
-		handler.Register(rec, req)
+		handler.register(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("invalid body returned %d, want 400", rec.Code)
 		}

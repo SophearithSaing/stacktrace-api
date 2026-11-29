@@ -41,7 +41,7 @@ func TestRegisterInvalid(t *testing.T) {
 	}
 	service := NewService(nil)
 	for i, payload := range tests {
-		_, err := service.Register(context.Background(), payload)
+		_, err := service.register(context.Background(), payload)
 		if !errors.Is(err, ErrInvalidRegistration) {
 			t.Errorf("case %d: expected validation error, got %v", i, err)
 		}

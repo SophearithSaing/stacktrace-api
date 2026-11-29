@@ -20,8 +20,8 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
-// Register accepts a JSON registration request and returns the created account.
-func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
+// register accepts a JSON registration request and returns the created account.
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -36,7 +36,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	account, err := h.service.Register(r.Context(), payload)
+	account, err := h.service.register(r.Context(), payload)
 	switch {
 	case errors.Is(err, ErrInvalidRegistration):
 		response.Error(w, http.StatusBadRequest, "INVALID_REGISTRATION", err.Error())

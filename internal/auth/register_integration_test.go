@@ -20,7 +20,7 @@ func TestRegisterIntegration(t *testing.T) {
 	db := testDatabase(t)
 	handler := NewHandler(NewService(NewRepository(db)))
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v1/auth/register", handler.Register)
+	handler.RegisterRoutes(mux)
 	body := `{"username":"Alice","display_name":" Alice ","password":"a-long-password"}`
 
 	register := func() *httptest.ResponseRecorder {
@@ -155,7 +155,7 @@ func testDatabase(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	up := strings.SplitN(string(migration), "-- +goose Down", 2)[0]
+	up, _, _ := strings.Cut(string(migration), "-- +goose Down")
 	if _, err := db.Exec(ctx, up); err != nil {
 		t.Fatal(err)
 	}

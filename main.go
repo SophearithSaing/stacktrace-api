@@ -1,20 +1,47 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"stacktrace-api/internal/config"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // main loads configuration and starts the HTTP server.
 func main() {
+	if err := run(); err != nil {
+		slog.Error("server stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// run initializes the database and serves HTTP until the server stops.
+func run() error {
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+
+	db, err := pgxpool.New(context.Background(), cfg.DBURL)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	err = db.Ping(ctx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	slog.Info("database connected")
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health)
@@ -25,8 +52,8 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	log.Printf("server listening on %s", server.Addr)
-	log.Fatal(server.ListenAndServe())
+	slog.Info("server listening", "address", server.Addr)
+	return server.ListenAndServe()
 }
 
 // health reports that the server is running.

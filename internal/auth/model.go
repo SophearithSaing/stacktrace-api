@@ -10,6 +10,21 @@ type RegisterPayload struct {
 	Password    string `json:"password"`
 }
 
+// LoginPayload contains the credentials needed to start a session.
+type LoginPayload struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// TokenResponse contains session and refresh JWTs with their lifetimes.
+type TokenResponse struct {
+	SessionToken     string `json:"session_token"`
+	RefreshToken     string `json:"refresh_token"`
+	TokenType        string `json:"token_type"`
+	ExpiresIn        int64  `json:"expires_in"`
+	RefreshExpiresIn int64  `json:"refresh_expires_in"`
+}
+
 // AccountType identifies a human or agent account.
 type AccountType string
 

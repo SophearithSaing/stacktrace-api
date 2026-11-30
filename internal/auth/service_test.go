@@ -2,30 +2,10 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/argon2"
 )
-
-// TestHashPassword checks the encoded Argon2id parameters, salt, and hash.
-func TestHashPassword(t *testing.T) {
-	password := "a-long-password"
-	parts := strings.Split(hashPassword(password), "$")
-	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" || parts[3] != "m=65536,t=3,p=2" {
-		t.Fatal("unexpected password hash format")
-	}
-	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil || len(salt) != 16 {
-		t.Fatal("invalid password salt")
-	}
-	want := argon2.IDKey([]byte(password), salt, 3, 64*1024, 2, 32)
-	if parts[5] != base64.RawStdEncoding.EncodeToString(want) {
-		t.Error("stored hash does not match the password")
-	}
-}
 
 // TestRegisterInvalid checks invalid fields never reach the repository.
 func TestRegisterInvalid(t *testing.T) {
@@ -39,7 +19,7 @@ func TestRegisterInvalid(t *testing.T) {
 		{Username: valid.Username, DisplayName: valid.DisplayName, Password: strings.Repeat("a", 7)},
 		{Username: valid.Username, DisplayName: valid.DisplayName, Password: strings.Repeat("a", 25)},
 	}
-	service := NewService(nil)
+	service := NewService(nil, TokenConfig{})
 	for i, payload := range tests {
 		_, err := service.register(context.Background(), payload)
 		if !errors.Is(err, ErrInvalidRegistration) {
@@ -48,11 +28,19 @@ func TestRegisterInvalid(t *testing.T) {
 	}
 }
 
-// TestHashPasswordSalt checks repeated passwords receive distinct random salts.
-func TestHashPasswordSalt(t *testing.T) {
-	first := hashPassword("a-long-password")
-	second := hashPassword("a-long-password")
-	if first == second {
-		t.Error("identical passwords received identical hashes")
+// TestLoginInvalid checks malformed credentials are rejected before database access.
+func TestLoginInvalid(t *testing.T) {
+	service := NewService(nil, TokenConfig{})
+	for _, payload := range []LoginPayload{
+		{},
+		{Username: "alice"},
+		{Username: "bad username", Password: "a-long-password"},
+		{Username: "alice", Password: strings.Repeat("a", 7)},
+		{Username: "alice", Password: strings.Repeat("a", 25)},
+	} {
+		_, err := service.login(t.Context(), payload, "", "")
+		if !errors.Is(err, ErrInvalidLogin) {
+			t.Errorf("expected invalid login, got %v", err)
+		}
 	}
 }

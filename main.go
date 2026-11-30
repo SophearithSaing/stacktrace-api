@@ -49,7 +49,14 @@ func run() error {
 	mux.HandleFunc("GET /health", health)
 
 	authRepo := auth.NewRepository(db)
-	authService := auth.NewService(authRepo)
+	tokenConfig := auth.TokenConfig{
+		Secret:          cfg.JWTSecret,
+		Issuer:          cfg.JWTIssuer,
+		Audience:        cfg.JWTAudience,
+		AccessLifetime:  cfg.JWTAccessExpiresIn,
+		RefreshLifetime: cfg.JWTRefreshExpiresIn,
+	}
+	authService := auth.NewService(authRepo, tokenConfig)
 	authHandler := auth.NewHandler(authService)
 	authHandler.RegisterRoutes(mux)
 

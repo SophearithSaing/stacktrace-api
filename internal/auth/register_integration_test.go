@@ -18,7 +18,7 @@ import (
 // TestRegisterIntegration exercises the concrete handler, service, and repository.
 func TestRegisterIntegration(t *testing.T) {
 	db := testDatabase(t)
-	handler := NewHandler(NewService(NewRepository(db)))
+	handler := NewHandler(NewService(NewRepository(db), TokenConfig{}))
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	body := `{"username":"Alice","display_name":" Alice ","password":"a-long-password"}`

@@ -10,7 +10,7 @@ import (
 
 // TestRegisterHandlerInvalidFields checks validation through the real service.
 func TestRegisterHandlerInvalidFields(t *testing.T) {
-	handler := NewHandler(NewService(nil))
+	handler := NewHandler(NewService(nil, TokenConfig{}))
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
 		strings.NewReader(`{"username":"alice","display_name":"Alice","password":"short"}`))
@@ -52,5 +52,39 @@ func TestRegisterHandlerInvalidJSON(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("invalid body returned %d, want 400", rec.Code)
 		}
+	}
+}
+
+// TestLoginHandlerInvalidJSON checks malformed or oversized login bodies are rejected.
+func TestLoginHandlerInvalidJSON(t *testing.T) {
+	handler := NewHandler(nil)
+	for _, body := range []string{
+		"", "{", "[]", `{"username":42}`, `{"role":"ADMIN"}`, `{} {}`, `{} trailing`,
+		`{"password":"` + strings.Repeat("a", 16*1024) + `"}`,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+		handler.login(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("invalid body returned %d, want 400", rec.Code)
+		}
+	}
+}
+
+// TestLoginHandlerInvalidFields checks missing credentials return a validation error.
+func TestLoginHandlerInvalidFields(t *testing.T) {
+	handler := NewHandler(NewService(nil, TokenConfig{}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader("{}"))
+	handler.login(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["code"] != "INVALID_LOGIN" {
+		t.Errorf("error code = %s, want INVALID_LOGIN", body["code"])
 	}
 }

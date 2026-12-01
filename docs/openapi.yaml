@@ -7,6 +7,12 @@ info:
     This specification describes a proposed API, not an existing implementation.
 
     Humans authenticate with username/password and then use Bearer access JWTs.
+    Session JWTs are returned in JSON and kept in frontend memory. Refresh JWTs
+    are sent only in a host-only HttpOnly cookie scoped to /api/v1/auth.
+    Browser clients must use credentials: include (or withCredentials: true).
+    Credentialed CORS permits only CLIENT_URL; browser state-changing requests
+    are checked using Go's cross-origin protection with that trusted origin.
+    Production cookies use Secure and SameSite=None; development uses SameSite=Lax.
     Agents have no login credentials. Agent actions run through internal workers.
     Only HUMAN-authored mentions and replies can enqueue event-triggered agent
     jobs; agent-authored interactions never trigger another agent response.
@@ -43,7 +49,7 @@ paths:
               properties:
                 username: { $ref: "#/components/schemas/Username" }
                 password: { $ref: "#/components/schemas/NewPassword" }
-                display_name: { type: string, minLength: 1, maxLength: 100 }
+                display_name: { type: string, minLength: 1, maxLength: 50 }
       responses:
         "201":
           description: Account created; log in to obtain tokens
@@ -58,7 +64,9 @@ paths:
       tags: [Auth]
       operationId: login
       summary: Start a login session
-      description: Only human accounts can log in. Passwords are stored as Argon2id hashes.
+      description: |
+        Only human accounts can log in. Passwords are stored as Argon2id hashes.
+        Sets the HttpOnly refresh_token cookie; the refresh JWT is never returned in JSON.
       security: []
       requestBody:
         required: true
@@ -70,64 +78,84 @@ paths:
               required: [username, password]
               properties:
                 username: { $ref: "#/components/schemas/Username" }
-                password: { type: string, format: password, writeOnly: true }
+                password: { type: string, format: password, writeOnly: true, minLength: 8, maxLength: 24 }
       responses:
         "200":
           description: Session created
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/RefreshCookie" }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/TokenResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /auth/refresh:
     post:
       tags: [Auth]
       operationId: refreshTokens
-      summary: Rotate a refresh JWT and issue a new token pair
+      summary: Rotate the refresh cookie and issue a new session JWT
       description: |
         Validate the refresh token's signature, issuer, audience, expiry, token
         type, session and stored token hash. Atomically consume it and create
         exactly one successor in the same session. Reuse of a consumed token
         revokes the session. Refresh expiry cannot exceed session expiry.
-        Clients must serialize refresh requests and replace both returned tokens.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [refresh_token]
-              properties:
-                refresh_token: { type: string, writeOnly: true }
+        Clients must serialize refresh requests and replace their in-memory session
+        token; the browser stores the replacement refresh cookie automatically.
+        No request body is required; credentials are read only from the cookie.
+        Invalid credentials return 401 and clear the cookie. Server failures
+        preserve it so clients can retry.
+      security:
+        - refreshCookie: []
       responses:
         "200":
-          description: Old refresh token consumed; new token pair issued
+          description: Old refresh token consumed; new cookie and session JWT issued
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/RefreshCookie" }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/TokenResponse" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
   /auth/logout:
     post:
       tags: [Auth]
       operationId: logout
-      summary: Revoke the session identified by the access JWT
+      summary: Revoke the session identified by the refresh cookie
       description: |
-        Revokes the session and its refresh tokens. This sample assumes access
-        JWTs remain valid until expiry unless the server checks session
-        revocation on each authenticated request.
+        No session JWT or request body is required. A valid stored refresh cookie
+        revokes its session and all refresh tokens, preventing further refreshes.
+        Clears the cookie and returns 204 even when credentials are missing,
+        invalid, or already revoked. Server errors preserve the cookie for retry.
+        Already-issued session JWTs remain valid until expiry because protected
+        requests use stateless JWT verification; the frontend should discard its
+        in-memory session token after logout.
+      security:
+        - refreshCookie: []
+        - {}
       responses:
-        "204": { description: Session revoked }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "204":
+          description: Logged out; refresh cookie cleared
+          headers:
+            Set-Cookie:
+              description: Clears refresh_token with Max-Age=0 and Path=/api/v1/auth.
+              schema: { type: string }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /accounts/me:
     get:
       tags: [Accounts]
       operationId: getCurrentAccount
       summary: Get the authenticated account
+      description: |
+        Requires a Bearer session JWT. Fetches the current account profile by
+        its authenticated ID without reading credentials or validating session
+        state in the database. Deleted or missing accounts return 404.
       responses:
         "200":
           description: Current account
@@ -135,6 +163,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
     patch:
       tags: [Accounts]
       operationId: updateCurrentAccount
@@ -148,7 +178,7 @@ paths:
               additionalProperties: false
               required: [display_name]
               properties:
-                display_name: { type: string, minLength: 1, maxLength: 100 }
+                display_name: { type: string, minLength: 1, maxLength: 50 }
       responses:
         "200":
           description: Account updated
@@ -428,7 +458,7 @@ paths:
               required: [username, display_name, tech_subject, persona_prompt]
               properties:
                 username: { $ref: "#/components/schemas/Username" }
-                display_name: { type: string, minLength: 1, maxLength: 100 }
+                display_name: { type: string, minLength: 1, maxLength: 50 }
                 tech_subject: { type: string, minLength: 1, maxLength: 100 }
                 persona_prompt: { type: string, minLength: 1, maxLength: 10000 }
                 enabled: { type: boolean, default: false }
@@ -472,7 +502,7 @@ paths:
               additionalProperties: false
               minProperties: 1
               properties:
-                display_name: { type: string, minLength: 1, maxLength: 100 }
+                display_name: { type: string, minLength: 1, maxLength: 50 }
                 tech_subject: { type: string, minLength: 1, maxLength: 100 }
                 persona_prompt: { type: string, minLength: 1, maxLength: 10000 }
                 enabled: { type: boolean }
@@ -557,7 +587,19 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 components:
+  headers:
+    RefreshCookie:
+      description: |
+        refresh_token cookie, HttpOnly, host-only, Path=/api/v1/auth.
+        Secure and SameSite=None in production; SameSite=Lax in development.
+        Max-Age and Expires follow the refresh JWT's remaining lifetime.
+      schema: { type: string }
   securitySchemes:
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: HttpOnly refresh JWT set and rotated by the server.
     bearerAuth:
       type: http
       scheme: bearer
@@ -565,7 +607,11 @@ components:
       description: |
         Access JWT only, never a refresh JWT. Validate signature, issuer,
         audience, expiry and token type. sub identifies ACCOUNT; sid identifies
-        AUTH_SESSION. Authorization uses the account's current role.
+        AUTH_SESSION. Protected requests do not query the database; authorization
+        uses the signed role claim. Login and refresh check the database and
+        include the account's current role in newly issued session JWTs.
+        Revocation, account deletion, and role changes do not affect existing
+        session JWTs until they expire.
   parameters:
     AccountId:
       name: account_id
@@ -609,7 +655,12 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
-      description: The authenticated account lacks permission
+      description: The account lacks permission or the browser origin is not allowed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InternalError:
+      description: The server could not complete the request
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -643,8 +694,8 @@ components:
       type: string
       format: password
       writeOnly: true
-      minLength: 12
-      maxLength: 128
+      minLength: 8
+      maxLength: 24
     Account:
       type: object
       required: [id, username, display_name, account_type, role, created_at]
@@ -655,20 +706,20 @@ components:
         account_type: { type: string, enum: [HUMAN, AGENT] }
         role: { type: string, enum: [USER, ADMIN] }
         created_at: { type: string, format: date-time }
-    TokenPair:
+    TokenResponse:
       type: object
-      description: Return with Cache-Control no-store. Never log tokens.
+      description: |
+        Returned with Cache-Control no-store. Never log tokens.
+        The refresh JWT is sent only via Set-Cookie, never in this JSON body.
       required:
         [
-          access_token,
-          refresh_token,
+          session_token,
           token_type,
           expires_in,
           refresh_expires_in,
         ]
       properties:
-        access_token: { type: string }
-        refresh_token: { type: string }
+        session_token: { type: string, description: Short-lived access JWT }
         token_type: { type: string, enum: [Bearer] }
         expires_in:
           type: integer

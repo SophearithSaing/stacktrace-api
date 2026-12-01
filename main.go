@@ -57,7 +57,12 @@ func run() error {
 		RefreshLifetime: cfg.JWTRefreshExpiresIn,
 	}
 	authService := auth.NewService(authRepo, tokenConfig)
-	authHandler := auth.NewHandler(authService)
+	cookieConfig := auth.CookieConfig{SameSite: http.SameSiteLaxMode}
+	if cfg.AppEnv == config.AppEnvProduction {
+		cookieConfig.Secure = true
+		cookieConfig.SameSite = http.SameSiteNoneMode
+	}
+	authHandler := auth.NewHandler(authService, cookieConfig)
 	authHandler.RegisterRoutes(mux)
 
 	server := &http.Server{

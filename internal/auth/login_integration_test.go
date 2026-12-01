@@ -26,7 +26,7 @@ func TestLoginIntegration(t *testing.T) {
 	}
 	repo := NewRepository(db)
 	service := NewService(repo, cfg)
-	handler := NewHandler(service)
+	handler := NewHandler(service, CookieConfig{SameSite: http.SameSiteLaxMode})
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 	password := "a-long-password"
@@ -86,6 +86,16 @@ func TestLoginIntegration(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &pair); err != nil {
 		t.Fatal(err)
 	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "refresh_token" || !cookies[0].HttpOnly ||
+		cookies[0].Secure || cookies[0].SameSite != http.SameSiteLaxMode ||
+		cookies[0].Path != "/api/v1/auth" || cookies[0].MaxAge != 604800 {
+		t.Fatal("unexpected refresh cookie")
+	}
+	if pair.RefreshToken != "" || strings.Contains(rec.Body.String(), "refresh_token") {
+		t.Fatal("refresh token leaked into the response body")
+	}
+	pair.RefreshToken = cookies[0].Value
 	if pair.TokenType != "Bearer" || pair.ExpiresIn != 900 || pair.RefreshExpiresIn != 604800 ||
 		pair.SessionToken == "" || pair.RefreshToken == "" || pair.SessionToken == pair.RefreshToken {
 		t.Fatal("unexpected token pair")
@@ -135,6 +145,9 @@ func TestLoginIntegration(t *testing.T) {
 		}
 		if rec.Body.String() != unauthorizedBody || strings.Contains(rec.Body.String(), "token") {
 			t.Error("credential failures returned different details or token data")
+		}
+		if len(rec.Result().Cookies()) != 0 {
+			t.Error("failed login set a refresh cookie")
 		}
 	}
 	var sessionCount, tokenCount int

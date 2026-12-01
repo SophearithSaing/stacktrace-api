@@ -13,7 +13,8 @@ import (
 
 // Handler serves authentication HTTP endpoints.
 type Handler struct {
-	service *Service
+	service      *Service
+	cookieConfig CookieConfig
 }
 
 // NewHandler creates an authentication handler using the supplied service.

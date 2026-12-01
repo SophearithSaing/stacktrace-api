@@ -23,6 +23,11 @@ func TestModelJSONExcludesHashes(t *testing.T) {
 			model: RefreshToken{ID: "token-id", TokenHash: hash},
 			key:   "token_hash",
 		},
+		{
+			name:  "token response",
+			model: TokenResponse{SessionToken: "session", RefreshToken: hash},
+			key:   "refresh_token",
+		},
 	}
 
 	for _, tt := range tests {

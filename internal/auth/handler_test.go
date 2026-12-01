@@ -10,7 +10,7 @@ import (
 
 // TestRegisterHandlerInvalidFields checks validation through the real service.
 func TestRegisterHandlerInvalidFields(t *testing.T) {
-	handler := NewHandler(NewService(nil, TokenConfig{}))
+	handler := NewHandler(NewService(nil, TokenConfig{}), CookieConfig{})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register",
 		strings.NewReader(`{"username":"alice","display_name":"Alice","password":"short"}`))
@@ -34,7 +34,7 @@ func TestRegisterHandlerInvalidFields(t *testing.T) {
 
 // TestRegisterHandlerInvalidJSON checks malformed or overlarge bodies never reach the service.
 func TestRegisterHandlerInvalidJSON(t *testing.T) {
-	handler := NewHandler(nil)
+	handler := NewHandler(nil, CookieConfig{})
 	for _, body := range []string{
 		"",
 		"{",
@@ -57,7 +57,7 @@ func TestRegisterHandlerInvalidJSON(t *testing.T) {
 
 // TestLoginHandlerInvalidJSON checks malformed or oversized login bodies are rejected.
 func TestLoginHandlerInvalidJSON(t *testing.T) {
-	handler := NewHandler(nil)
+	handler := NewHandler(nil, CookieConfig{})
 	for _, body := range []string{
 		"", "{", "[]", `{"username":42}`, `{"role":"ADMIN"}`, `{} {}`, `{} trailing`,
 		`{"password":"` + strings.Repeat("a", 16*1024) + `"}`,
@@ -73,7 +73,7 @@ func TestLoginHandlerInvalidJSON(t *testing.T) {
 
 // TestLoginHandlerInvalidFields checks missing credentials return a validation error.
 func TestLoginHandlerInvalidFields(t *testing.T) {
-	handler := NewHandler(NewService(nil, TokenConfig{}))
+	handler := NewHandler(NewService(nil, TokenConfig{}), CookieConfig{})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader("{}"))
 	handler.login(rec, req)

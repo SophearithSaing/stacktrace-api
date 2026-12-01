@@ -16,10 +16,10 @@ type LoginPayload struct {
 	Password string `json:"password"`
 }
 
-// TokenResponse contains session and refresh JWTs with their lifetimes.
+// TokenResponse exposes session credentials while keeping the refresh JWT cookie-only.
 type TokenResponse struct {
 	SessionToken     string `json:"session_token"`
-	RefreshToken     string `json:"refresh_token"`
+	RefreshToken     string `json:"-"`
 	TokenType        string `json:"token_type"`
 	ExpiresIn        int64  `json:"expires_in"`
 	RefreshExpiresIn int64  `json:"refresh_expires_in"`

@@ -18,12 +18,13 @@ type Handler struct {
 }
 
 // NewHandler creates an authentication handler using the supplied service.
-func NewHandler(service *Service) *Handler {
-	return &Handler{service: service}
+func NewHandler(service *Service, cookieConfig CookieConfig) *Handler {
+	return &Handler{service: service, cookieConfig: cookieConfig}
 }
 
-// login validates credentials and returns a session and refresh token pair.
+// login sets the refresh cookie and returns session credentials.
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -52,7 +53,30 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		slog.ErrorContext(r.Context(), "login failed", "error", err)
 		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not log in")
 	default:
-		w.Header().Set("Cache-Control", "no-store")
+		h.setRefreshCookie(w, tokens)
+		response.JSON(w, http.StatusOK, tokens)
+	}
+}
+
+// refresh rotates cookie credentials and returns a new in-memory session token.
+func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	cookie, err := r.Cookie("refresh_token")
+	if err != nil || cookie.Value == "" {
+		h.clearRefreshCookie(w)
+		response.Error(w, http.StatusUnauthorized, "INVALID_REFRESH_TOKEN", ErrInvalidRefresh.Error())
+		return
+	}
+	tokens, err := h.service.refresh(r.Context(), cookie.Value)
+	switch {
+	case errors.Is(err, ErrInvalidRefresh):
+		h.clearRefreshCookie(w)
+		response.Error(w, http.StatusUnauthorized, "INVALID_REFRESH_TOKEN", ErrInvalidRefresh.Error())
+	case err != nil:
+		slog.ErrorContext(r.Context(), "refresh failed", "error", err)
+		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not refresh session")
+	default:
+		h.setRefreshCookie(w, tokens)
 		response.JSON(w, http.StatusOK, tokens)
 	}
 }

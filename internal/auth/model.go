@@ -3,6 +3,13 @@ package auth
 
 import "time"
 
+// Principal contains the identity and role from a verified session JWT.
+type Principal struct {
+	AccountID string
+	SessionID string
+	Role      Role
+}
+
 // RegisterPayload contains the credentials and profile needed to create an account.
 type RegisterPayload struct {
 	Username    string `json:"username"`

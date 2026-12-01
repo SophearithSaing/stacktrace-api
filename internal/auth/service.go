@@ -24,6 +24,9 @@ var ErrInvalidCredentials = errors.New("invalid username or password")
 // ErrInvalidRefresh covers invalid, expired, revoked, or reused refresh credentials.
 var ErrInvalidRefresh = errors.New("invalid refresh token")
 
+// ErrUnauthenticated indicates missing or invalid session JWT credentials.
+var ErrUnauthenticated = errors.New("authentication required")
+
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`)
 
 // Service manages registration, credentials, and login sessions.
@@ -99,7 +102,12 @@ func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ip
 	if ipAddress != "" {
 		session.IPAddress = &ipAddress
 	}
-	tokens, refresh, err := s.issueTokens(account.ID, session.ID, uuid.NewString(), now, session.ExpiresAt)
+	principal := Principal{
+		AccountID: account.ID,
+		SessionID: session.ID,
+		Role:      account.Role,
+	}
+	tokens, refresh, err := s.issueTokens(principal, uuid.NewString(), now, session.ExpiresAt)
 	if err != nil {
 		return TokenResponse{}, err
 	}
@@ -115,12 +123,17 @@ func (s *Service) refresh(ctx context.Context, raw string) (TokenResponse, error
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	session, err := s.repo.findRefreshSession(ctx, claims.SessionID, claims.Subject)
+	session, role, err := s.repo.findRefreshSession(ctx, claims.SessionID, claims.Subject)
 	if err != nil {
 		return TokenResponse{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	tokens, next, err := s.issueTokens(claims.Subject, session.ID, uuid.NewString(), now, session.ExpiresAt)
+	principal := Principal{
+		AccountID: claims.Subject,
+		SessionID: session.ID,
+		Role:      role,
+	}
+	tokens, next, err := s.issueTokens(principal, uuid.NewString(), now, session.ExpiresAt)
 	if err != nil {
 		return TokenResponse{}, err
 	}
@@ -129,4 +142,20 @@ func (s *Service) refresh(ctx context.Context, raw string) (TokenResponse, error
 		return TokenResponse{}, err
 	}
 	return tokens, nil
+}
+
+// authenticate establishes identity from signed claims without database access.
+func (s *Service) authenticate(raw string) (Principal, error) {
+	claims, err := s.parseToken(raw, "session")
+	if errors.Is(err, errInvalidToken) {
+		return Principal{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return Principal{}, err
+	}
+	return Principal{
+		AccountID: claims.Subject,
+		SessionID: claims.SessionID,
+		Role:      claims.Role,
+	}, nil
 }

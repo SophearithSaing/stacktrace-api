@@ -27,10 +27,10 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 // findLoginAccount returns credentials only for an active human account.
 func (r *Repository) findLoginAccount(ctx context.Context, username string) (Account, error) {
 	const query = `
-		SELECT id, password_hash FROM accounts
+		SELECT id, password_hash, role FROM accounts
 		WHERE lower(username) = lower($1) AND deleted_at IS NULL AND account_type = 'HUMAN'`
 	var account Account
-	err := r.db.QueryRow(ctx, query, username).Scan(&account.ID, &account.PasswordHash)
+	err := r.db.QueryRow(ctx, query, username).Scan(&account.ID, &account.PasswordHash, &account.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrInvalidCredentials
 	}
@@ -92,22 +92,23 @@ func (r *Repository) createAccount(ctx context.Context, username, displayName, p
 	return account, nil
 }
 
-// findRefreshSession returns an unexpired session belonging to an active human.
-func (r *Repository) findRefreshSession(ctx context.Context, sessionID, accountID string) (Session, error) {
+// findRefreshSession returns an active session and the account's current role.
+func (r *Repository) findRefreshSession(ctx context.Context, sessionID, accountID string) (Session, Role, error) {
 	const query = `
-		SELECT s.id, s.account_id, s.expires_at
+		SELECT s.id, s.account_id, s.expires_at, a.role
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
 		WHERE s.id = $1 AND a.id = $2 AND a.account_type = 'HUMAN'
 		  AND a.deleted_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > now()`
 	var session Session
-	err := r.db.QueryRow(ctx, query, sessionID, accountID).Scan(&session.ID, &session.AccountID, &session.ExpiresAt)
+	var role Role
+	err := r.db.QueryRow(ctx, query, sessionID, accountID).Scan(&session.ID, &session.AccountID, &session.ExpiresAt, &role)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Session{}, ErrInvalidRefresh
+		return Session{}, "", ErrInvalidRefresh
 	}
 	if err != nil {
-		return Session{}, fmt.Errorf("find refresh session: %w", err)
+		return Session{}, "", fmt.Errorf("find refresh session: %w", err)
 	}
-	return session, nil
+	return session, role, nil
 }
 
 // rotateRefreshToken serializes session rotations and commits revocation on reuse.

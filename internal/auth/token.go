@@ -32,28 +32,34 @@ func (c TokenConfig) validate() error {
 type tokenClaims struct {
 	SessionID string `json:"sid"`
 	TokenType string `json:"token_type"`
+	Role      Role   `json:"role,omitempty"`
 	jwt.RegisteredClaims
 }
 
+var errInvalidToken = errors.New("invalid token")
+
 // signToken creates an HS256 JWT scoped to a session and token type.
-func (s *Service) signToken(accountID, sessionID, tokenID, tokenType string, issuedAt, expiresAt time.Time) (string, error) {
+func (s *Service) signToken(principal Principal, tokenID, tokenType string, issuedAt, expiresAt time.Time) (string, error) {
 	claims := tokenClaims{
-		SessionID: sessionID,
+		SessionID: principal.SessionID,
 		TokenType: tokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    s.tokenConfig.Issuer,
-			Subject:   accountID,
+			Subject:   principal.AccountID,
 			Audience:  jwt.ClaimStrings{s.tokenConfig.Audience},
 			ID:        tokenID,
 			IssuedAt:  jwt.NewNumericDate(issuedAt),
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 		},
 	}
+	if tokenType == "session" {
+		claims.Role = principal.Role
+	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.tokenConfig.Secret))
 }
 
 // issueTokens signs new credentials without extending the session's absolute expiry.
-func (s *Service) issueTokens(accountID, sessionID, refreshID string, now, sessionExpiry time.Time) (TokenResponse, RefreshToken, error) {
+func (s *Service) issueTokens(principal Principal, refreshID string, now, sessionExpiry time.Time) (TokenResponse, RefreshToken, error) {
 	if err := s.tokenConfig.validate(); err != nil {
 		return TokenResponse{}, RefreshToken{}, err
 	}
@@ -68,11 +74,11 @@ func (s *Service) issueTokens(accountID, sessionID, refreshID string, now, sessi
 	if !accessExpiry.After(now) || !refreshExpiry.After(now) {
 		return TokenResponse{}, RefreshToken{}, ErrInvalidRefresh
 	}
-	sessionToken, err := s.signToken(accountID, sessionID, uuid.NewString(), "session", now, accessExpiry)
+	sessionToken, err := s.signToken(principal, uuid.NewString(), "session", now, accessExpiry)
 	if err != nil {
 		return TokenResponse{}, RefreshToken{}, fmt.Errorf("sign session token: %w", err)
 	}
-	refreshToken, err := s.signToken(accountID, sessionID, refreshID, "refresh", now, refreshExpiry)
+	refreshToken, err := s.signToken(principal, refreshID, "refresh", now, refreshExpiry)
 	if err != nil {
 		return TokenResponse{}, RefreshToken{}, fmt.Errorf("sign refresh token: %w", err)
 	}
@@ -85,7 +91,7 @@ func (s *Service) issueTokens(accountID, sessionID, refreshID string, now, sessi
 	}
 	refresh := RefreshToken{
 		ID:        refreshID,
-		SessionID: sessionID,
+		SessionID: principal.SessionID,
 		TokenHash: hashToken(refreshToken),
 		IssuedAt:  now,
 		ExpiresAt: refreshExpiry,
@@ -93,29 +99,41 @@ func (s *Service) issueTokens(accountID, sessionID, refreshID string, now, sessi
 	return response, refresh, nil
 }
 
-// parseRefreshToken validates the signature, scope, identifiers, and lifetime of a refresh JWT.
-func (s *Service) parseRefreshToken(raw string) (*tokenClaims, error) {
+// parseToken validates a JWT's signature, purpose, scope, identifiers, and lifetime.
+func (s *Service) parseToken(raw, tokenType string) (*tokenClaims, error) {
 	if err := s.tokenConfig.validate(); err != nil {
 		return nil, err
 	}
 	if raw == "" || len(raw) > 4096 {
-		return nil, ErrInvalidRefresh
+		return nil, errInvalidToken
 	}
 	claims := &tokenClaims{}
 	token, err := jwt.ParseWithClaims(raw, claims, func(token *jwt.Token) (any, error) {
 		return []byte(s.tokenConfig.Secret), nil
 	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(s.tokenConfig.Issuer),
 		jwt.WithAudience(s.tokenConfig.Audience), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-	if err != nil || !token.Valid || claims.TokenType != "refresh" || claims.IssuedAt == nil ||
+	if err != nil || !token.Valid || claims.TokenType != tokenType || claims.IssuedAt == nil ||
 		!claims.ExpiresAt.After(claims.IssuedAt.Time) {
-		return nil, ErrInvalidRefresh
+		return nil, errInvalidToken
 	}
 	for _, id := range []string{claims.Subject, claims.SessionID, claims.ID} {
 		if _, err := uuid.Parse(id); err != nil {
-			return nil, ErrInvalidRefresh
+			return nil, errInvalidToken
 		}
 	}
+	if tokenType == "session" && claims.Role != RoleUser && claims.Role != RoleAdmin {
+		return nil, errInvalidToken
+	}
 	return claims, nil
+}
+
+// parseRefreshToken accepts refresh JWTs and maps invalid claims to a refresh error.
+func (s *Service) parseRefreshToken(raw string) (*tokenClaims, error) {
+	claims, err := s.parseToken(raw, "refresh")
+	if errors.Is(err, errInvalidToken) {
+		return nil, ErrInvalidRefresh
+	}
+	return claims, err
 }
 
 // hashToken computes the hash stored in place of a raw refresh JWT.

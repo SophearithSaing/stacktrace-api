@@ -21,7 +21,8 @@ func TestSignToken(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, tokenType := range []string{"session", "refresh"} {
 		t.Run(tokenType, func(t *testing.T) {
-			raw, err := service.signToken("account-id", "session-id", "token-id", tokenType, now, now.Add(time.Minute))
+			principal := Principal{AccountID: "account-id", SessionID: "session-id", Role: RoleUser}
+			raw, err := service.signToken(principal, "token-id", tokenType, now, now.Add(time.Minute))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -37,6 +38,12 @@ func TestSignToken(t *testing.T) {
 				claims.ID != "token-id" || claims.TokenType != tokenType ||
 				!claims.IssuedAt.Time.Equal(now) || !claims.ExpiresAt.Time.Equal(now.Add(time.Minute)) {
 				t.Error("unexpected token claims")
+			}
+			if tokenType == "session" && claims.Role != RoleUser {
+				t.Error("session token did not include the signed role")
+			}
+			if tokenType == "refresh" && claims.Role != "" {
+				t.Error("refresh token should not contain a stale role")
 			}
 			if _, err := jwt.Parse(raw, func(token *jwt.Token) (any, error) {
 				return []byte("wrong-secret"), nil

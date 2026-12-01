@@ -81,6 +81,21 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// logout revokes cookie credentials and clears them without requiring a session JWT.
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	cookie, err := r.Cookie("refresh_token")
+	if err == nil && cookie.Value != "" {
+		if err := h.service.logout(r.Context(), cookie.Value); err != nil {
+			slog.ErrorContext(r.Context(), "logout failed", "error", err)
+			response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not log out")
+			return
+		}
+	}
+	h.clearRefreshCookie(w)
+	response.NoContent(w)
+}
+
 // register accepts a JSON registration request and returns the created account.
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)

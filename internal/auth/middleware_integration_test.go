@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,17 +54,47 @@ func TestRequireAuthIntegration(t *testing.T) {
 		protected.ServeHTTP(rec, req)
 		return rec
 	}
+	mux := http.NewServeMux()
+	handler.RegisterRoutes(mux)
+	requestMe := func(raw string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
 
 	initial := login()
 	if rec := request(initial.SessionToken); rec.Code != http.StatusNoContent ||
 		got.AccountID != account.ID || got.Role != RoleUser {
 		t.Fatal("login did not issue a valid signed principal")
 	}
+	profile := requestMe(initial.SessionToken)
+	if profile.Code != http.StatusOK || profile.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected /me response: %d %s", profile.Code, profile.Body.String())
+	}
+	var current Account
+	if err := json.Unmarshal(profile.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if current.ID != account.ID || current.Username != "alice" || current.DisplayName != "Alice" ||
+		current.AccountType != AccountTypeHuman || current.Role != RoleUser ||
+		strings.Contains(profile.Body.String(), "password") {
+		t.Error("/me returned the wrong profile or exposed credentials")
+	}
 	if _, err := db.Exec(t.Context(), "UPDATE accounts SET role = 'ADMIN' WHERE id = $1", account.ID); err != nil {
 		t.Fatal(err)
 	}
 	if rec := request(initial.SessionToken); rec.Code != http.StatusNoContent || got.Role != RoleUser {
 		t.Error("existing JWT did not retain its original role")
+	}
+	profile = requestMe(initial.SessionToken)
+	if err := json.Unmarshal(profile.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	if profile.Code != http.StatusOK || current.Role != RoleAdmin {
+		t.Error("/me did not return the current database profile")
 	}
 	next, err := service.refresh(t.Context(), initial.RefreshToken)
 	if err != nil {
@@ -103,6 +135,9 @@ func TestRequireAuthIntegration(t *testing.T) {
 	if rec := request(active.SessionToken); rec.Code != http.StatusNoContent {
 		t.Error("account deletion invalidated an already-issued JWT")
 	}
+	if rec := requestMe(active.SessionToken); rec.Code != http.StatusNotFound {
+		t.Errorf("/me returned %d for a deleted account, want 404", rec.Code)
+	}
 	if _, err := service.refresh(t.Context(), active.RefreshToken); !errors.Is(err, ErrInvalidRefresh) {
 		t.Error("deleted account could refresh")
 	}
@@ -111,11 +146,31 @@ func TestRequireAuthIntegration(t *testing.T) {
 	}
 
 	latest := login()
+	now := time.Now().UTC().Truncate(time.Second)
+	missing, err := service.signToken(Principal{
+		AccountID: uuid.NewString(),
+		SessionID: uuid.NewString(),
+		Role:      RoleUser,
+	}, uuid.NewString(), "session", now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := requestMe(missing); rec.Code != http.StatusNotFound {
+		t.Errorf("/me returned %d for a missing account, want 404", rec.Code)
+	}
 	db.Close()
 	if rec := request(latest.SessionToken); rec.Code != http.StatusNoContent {
 		t.Error("JWT authentication depended on database availability")
 	}
-	now := time.Now().UTC().Truncate(time.Second)
+	profile = requestMe(latest.SessionToken)
+	var failure map[string]string
+	if err := json.Unmarshal(profile.Body.Bytes(), &failure); err != nil {
+		t.Fatal(err)
+	}
+	if profile.Code != http.StatusInternalServerError || failure["code"] != "INTERNAL_ERROR" ||
+		failure["message"] != "could not get account" {
+		t.Error("/me did not handle the database failure safely")
+	}
 	principal := Principal{
 		AccountID: account.ID,
 		SessionID: uuid.NewString(),

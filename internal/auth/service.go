@@ -156,6 +156,11 @@ func (s *Service) logout(ctx context.Context, raw string) error {
 	return s.repo.revokeSession(ctx, claims.Subject, claims.SessionID, claims.ID, hashToken(raw))
 }
 
+// me returns the authenticated account's current profile.
+func (s *Service) me(ctx context.Context, accountID string) (Account, error) {
+	return s.repo.findAccountByID(ctx, accountID)
+}
+
 // authenticate establishes identity from signed claims without database access.
 func (s *Service) authenticate(raw string) (Principal, error) {
 	claims, err := s.parseToken(raw, "session")

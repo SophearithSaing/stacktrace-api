@@ -96,6 +96,25 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	response.NoContent(w)
 }
 
+// me returns the profile identified by the authenticated request context.
+func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
+	principal, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		writeUnauthorized(w)
+		return
+	}
+	account, err := h.service.me(r.Context(), principal.AccountID)
+	switch {
+	case errors.Is(err, ErrAccountNotFound):
+		response.Error(w, http.StatusNotFound, "ACCOUNT_NOT_FOUND", ErrAccountNotFound.Error())
+	case err != nil:
+		slog.ErrorContext(r.Context(), "get current account failed", "error", err)
+		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not get account")
+	default:
+		response.JSON(w, http.StatusOK, account)
+	}
+}
+
 // register accepts a JSON registration request and returns the created account.
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)

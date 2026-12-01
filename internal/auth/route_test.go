@@ -25,6 +25,8 @@ func TestRegisterRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/auth/refresh", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/auth/logout", http.StatusNoContent},
 		{http.MethodGet, "/api/v1/auth/logout", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/accounts/me", http.StatusUnauthorized},
+		{http.MethodPost, "/api/v1/accounts/me", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/v1/auth/unknown", http.StatusNotFound},
 	} {
 		req := httptest.NewRequest(tt.method, tt.path, strings.NewReader("{}"))

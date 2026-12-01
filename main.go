@@ -9,7 +9,10 @@ import (
 	"os"
 	"time"
 
+	"stacktrace-api/internal/auth"
 	"stacktrace-api/internal/config"
+	"stacktrace-api/internal/middleware"
+	"stacktrace-api/internal/response"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -46,9 +49,34 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health)
 
+	authRepo := auth.NewRepository(db)
+	tokenConfig := auth.TokenConfig{
+		Secret:          cfg.JWTSecret,
+		Issuer:          cfg.JWTIssuer,
+		Audience:        cfg.JWTAudience,
+		AccessLifetime:  cfg.JWTAccessExpiresIn,
+		RefreshLifetime: cfg.JWTRefreshExpiresIn,
+	}
+	authService := auth.NewService(authRepo, tokenConfig)
+	cookieConfig := auth.CookieConfig{SameSite: http.SameSiteLaxMode}
+	if cfg.AppEnv == config.AppEnvProduction {
+		cookieConfig.Secure = true
+		cookieConfig.SameSite = http.SameSiteNoneMode
+	}
+	authHandler := auth.NewHandler(authService, cookieConfig)
+	authHandler.RegisterRoutes(mux)
+
+	csrf := http.NewCrossOriginProtection()
+	if err := csrf.AddTrustedOrigin(cfg.ClientURL); err != nil {
+		return fmt.Errorf("configure trusted client origin: %w", err)
+	}
+	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response.Error(w, http.StatusForbidden, "INVALID_ORIGIN", "request origin is not allowed")
+	}))
+
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           mux,
+		Handler:           middleware.CORS(cfg.ClientURL, csrf.Handler(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -58,6 +86,5 @@ func run() error {
 
 // health reports that the server is running.
 func health(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+	response.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

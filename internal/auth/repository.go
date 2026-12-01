@@ -14,6 +14,9 @@ import (
 // ErrUsernameTaken indicates an active account already uses the username.
 var ErrUsernameTaken = errors.New("username is already taken")
 
+// ErrAccountNotFound indicates the account is missing or soft-deleted.
+var ErrAccountNotFound = errors.New("account not found")
+
 // Repository stores authentication data in PostgreSQL.
 type Repository struct {
 	db *pgxpool.Pool
@@ -88,6 +91,24 @@ func (r *Repository) createAccount(ctx context.Context, username, displayName, p
 			return Account{}, ErrUsernameTaken
 		}
 		return Account{}, fmt.Errorf("create account: %w", err)
+	}
+	return account, nil
+}
+
+// findAccountByID returns an active account without reading its password hash.
+func (r *Repository) findAccountByID(ctx context.Context, accountID string) (Account, error) {
+	const query = `
+		SELECT id, username, display_name, account_type, role, created_at, updated_at, deleted_at
+		FROM accounts WHERE id = $1 AND deleted_at IS NULL`
+	var account Account
+	err := r.db.QueryRow(ctx, query, accountID).Scan(
+		&account.ID, &account.Username, &account.DisplayName,
+		&account.AccountType, &account.Role, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrAccountNotFound
+	}
+	if err != nil {
+		return Account{}, fmt.Errorf("find account: %w", err)
 	}
 	return account, nil
 }

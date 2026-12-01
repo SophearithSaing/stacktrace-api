@@ -11,6 +11,7 @@ import (
 
 	"stacktrace-api/internal/auth"
 	"stacktrace-api/internal/config"
+	"stacktrace-api/internal/middleware"
 	"stacktrace-api/internal/response"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,9 +66,17 @@ func run() error {
 	authHandler := auth.NewHandler(authService, cookieConfig)
 	authHandler.RegisterRoutes(mux)
 
+	csrf := http.NewCrossOriginProtection()
+	if err := csrf.AddTrustedOrigin(cfg.ClientURL); err != nil {
+		return fmt.Errorf("configure trusted client origin: %w", err)
+	}
+	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		response.Error(w, http.StatusForbidden, "INVALID_ORIGIN", "request origin is not allowed")
+	}))
+
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           mux,
+		Handler:           middleware.CORS(cfg.ClientURL, csrf.Handler(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

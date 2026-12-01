@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -22,6 +20,9 @@ var ErrInvalidLogin = errors.New("invalid login")
 
 // ErrInvalidCredentials deliberately does not distinguish unknown users from wrong passwords.
 var ErrInvalidCredentials = errors.New("invalid username or password")
+
+// ErrInvalidRefresh covers invalid, expired, revoked, or reused refresh credentials.
+var ErrInvalidRefresh = errors.New("invalid refresh token")
 
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_]{3,32}$`)
 
@@ -81,9 +82,8 @@ func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ip
 	if !matches {
 		return TokenResponse{}, ErrInvalidCredentials
 	}
-	if s.tokenConfig.Secret == "" || s.tokenConfig.Issuer == "" || s.tokenConfig.Audience == "" ||
-		s.tokenConfig.AccessLifetime < time.Second || s.tokenConfig.RefreshLifetime < time.Second {
-		return TokenResponse{}, errors.New("invalid JWT configuration")
+	if err := s.tokenConfig.validate(); err != nil {
+		return TokenResponse{}, err
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
@@ -99,35 +99,34 @@ func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ip
 	if ipAddress != "" {
 		session.IPAddress = &ipAddress
 	}
-	refresh := RefreshToken{
-		ID:        uuid.NewString(),
-		SessionID: session.ID,
-		IssuedAt:  now,
-		ExpiresAt: session.ExpiresAt,
-	}
-	accessExpiry := now.Add(s.tokenConfig.AccessLifetime).Truncate(time.Second)
-	if accessExpiry.After(session.ExpiresAt) {
-		accessExpiry = session.ExpiresAt
-	}
-	sessionToken, err := s.signToken(account.ID, session.ID, uuid.NewString(), "session", now, accessExpiry)
+	tokens, refresh, err := s.issueTokens(account.ID, session.ID, uuid.NewString(), now, session.ExpiresAt)
 	if err != nil {
-		return TokenResponse{}, fmt.Errorf("sign session token: %w", err)
+		return TokenResponse{}, err
 	}
-	refreshToken, err := s.signToken(account.ID, session.ID, refresh.ID, "refresh", now, refresh.ExpiresAt)
-	if err != nil {
-		return TokenResponse{}, fmt.Errorf("sign refresh token: %w", err)
-	}
-	hash := sha256.Sum256([]byte(refreshToken))
-	refresh.TokenHash = hex.EncodeToString(hash[:])
 	if err := s.repo.createSession(ctx, session, refresh); err != nil {
 		return TokenResponse{}, err
 	}
+	return tokens, nil
+}
 
-	return TokenResponse{
-		SessionToken:     sessionToken,
-		RefreshToken:     refreshToken,
-		TokenType:        "Bearer",
-		ExpiresIn:        int64(accessExpiry.Sub(now).Seconds()),
-		RefreshExpiresIn: int64(refresh.ExpiresAt.Sub(now).Seconds()),
-	}, nil
+// refresh rotates a valid refresh token within its original login session.
+func (s *Service) refresh(ctx context.Context, raw string) (TokenResponse, error) {
+	claims, err := s.parseRefreshToken(raw)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	session, err := s.repo.findRefreshSession(ctx, claims.SessionID, claims.Subject)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	tokens, next, err := s.issueTokens(claims.Subject, session.ID, uuid.NewString(), now, session.ExpiresAt)
+	if err != nil {
+		return TokenResponse{}, err
+	}
+	next.ParentTokenID = &claims.ID
+	if err := s.repo.rotateRefreshToken(ctx, claims.Subject, claims.ID, hashToken(raw), next); err != nil {
+		return TokenResponse{}, err
+	}
+	return tokens, nil
 }

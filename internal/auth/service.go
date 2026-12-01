@@ -144,6 +144,18 @@ func (s *Service) refresh(ctx context.Context, raw string) (TokenResponse, error
 	return tokens, nil
 }
 
+// logout revokes the session identified by a valid stored refresh token.
+func (s *Service) logout(ctx context.Context, raw string) error {
+	claims, err := s.parseRefreshToken(raw)
+	if errors.Is(err, ErrInvalidRefresh) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.repo.revokeSession(ctx, claims.Subject, claims.SessionID, claims.ID, hashToken(raw))
+}
+
 // authenticate establishes identity from signed claims without database access.
 func (s *Service) authenticate(raw string) (Principal, error) {
 	claims, err := s.parseToken(raw, "session")

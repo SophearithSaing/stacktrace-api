@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+// Supported application environments.
+const (
+	AppEnvDevelopment = "development"
+	AppEnvProduction  = "production"
+)
+
 // Config holds the server settings.
 type Config struct {
 	AppEnv              string
@@ -29,7 +35,7 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if appEnv != "development" && appEnv != "production" {
+	if appEnv != AppEnvDevelopment && appEnv != AppEnvProduction {
 		return Config{}, fmt.Errorf("APP_ENV must be development or production")
 	}
 

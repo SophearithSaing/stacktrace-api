@@ -48,7 +48,7 @@ func TestLoadValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		AppEnv:              "development",
+		AppEnv:              AppEnvDevelopment,
 		Port:                3000,
 		ClientURL:           "http://localhost:4200",
 		DBURL:               "postgresql://localhost:5432/test",
@@ -86,7 +86,7 @@ func TestLoadOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
-		AppEnv:              "production",
+		AppEnv:              AppEnvProduction,
 		Port:                8080,
 		ClientURL:           "https://example.com",
 		DBURL:               "postgresql://db:5432/app",

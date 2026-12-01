@@ -181,3 +181,40 @@ func (r *Repository) rotateRefreshToken(ctx context.Context, accountID, tokenID,
 	}
 	return nil
 }
+
+// revokeSession atomically revokes a matching session and all its refresh tokens.
+func (r *Repository) revokeSession(ctx context.Context, accountID, sessionID, tokenID, tokenHash string) error {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin logout: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	const query = `
+		SELECT s.id FROM auth_sessions s
+		WHERE s.id = $1 AND s.account_id = $2
+		  AND EXISTS (
+		      SELECT 1 FROM refresh_tokens r
+		      WHERE r.id = $3 AND r.session_id = s.id AND r.token_hash = $4
+		  )
+		FOR UPDATE OF s`
+	var id string
+	err = tx.QueryRow(ctx, query, sessionID, accountID, tokenID, tokenHash).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("lock logout session: %w", err)
+	}
+	now := time.Now().UTC()
+	if _, err := tx.Exec(ctx, "UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, $2) WHERE id = $1", id, now); err != nil {
+		return fmt.Errorf("revoke logout session: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, $2) WHERE session_id = $1", id, now); err != nil {
+		return fmt.Errorf("revoke logout refresh tokens: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit logout: %w", err)
+	}
+	return nil
+}

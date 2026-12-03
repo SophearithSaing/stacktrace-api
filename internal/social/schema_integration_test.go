@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// TestSocialSchemaIntegration checks constraints, deletion behavior, and migration rollback.
 func TestSocialSchemaIntegration(t *testing.T) {
 	db := testDatabase(t)
 	ctx := t.Context()
@@ -197,6 +198,7 @@ func TestSocialSchemaIntegration(t *testing.T) {
 	})
 }
 
+// TestPostTimestampsIntegration checks timestamp defaults and non-null updated_at.
 func TestPostTimestampsIntegration(t *testing.T) {
 	db := testDatabase(t)
 	ctx := t.Context()
@@ -221,6 +223,7 @@ func TestPostTimestampsIntegration(t *testing.T) {
 	requirePGError(t, err, "23502")
 }
 
+// requirePGError checks that an error has the expected PostgreSQL SQLSTATE code.
 func requirePGError(t *testing.T, err error, code string) {
 	t.Helper()
 	var pgErr *pgconn.PgError
@@ -229,6 +232,7 @@ func requirePGError(t *testing.T, err error, code string) {
 	}
 }
 
+// migrationSQL reads a migration's upgrade and rollback statements.
 func migrationSQL(t *testing.T, name string) (string, string) {
 	t.Helper()
 	data, err := os.ReadFile("../../migrations/" + name)

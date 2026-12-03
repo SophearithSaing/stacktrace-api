@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// TestPostJSON checks response fields and nullable content for posts and tombstones.
 func TestPostJSON(t *testing.T) {
 	body, parent := "Hello", "parent-id"
 	for _, tt := range []struct {

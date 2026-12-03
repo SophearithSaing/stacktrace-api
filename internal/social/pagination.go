@@ -47,7 +47,8 @@ func parsePostPage(rawLimit, rawCursor string) (int, *postCursor, error) {
 	if err := decoder.Decode(&cursor); err != nil {
 		return 0, nil, ErrInvalidPage
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
 		return 0, nil, ErrInvalidPage
 	}
 	id, err := uuid.Parse(cursor.ID)

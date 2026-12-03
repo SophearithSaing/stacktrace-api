@@ -68,7 +68,8 @@ func readPostPayload(w http.ResponseWriter, r *http.Request) (PostPayload, bool)
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid post request")
 		return PostPayload{}, false
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "request must contain one JSON object")
 		return PostPayload{}, false
 	}

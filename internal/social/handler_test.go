@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,9 @@ func TestPostRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusUnauthorized},
 		{http.MethodPost, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusUnauthorized},
 		{http.MethodPut, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusMethodNotAllowed},
+		{http.MethodPut, "/api/v1/posts/" + uuid.NewString() + "/reactions/laugh", http.StatusUnauthorized},
+		{http.MethodDelete, "/api/v1/posts/" + uuid.NewString() + "/reactions/laugh", http.StatusUnauthorized},
+		{http.MethodGet, "/api/v1/posts/" + uuid.NewString() + "/reactions/laugh", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/v1/unknown", http.StatusNotFound},
 	} {
 		rec := postRequest(mux, tt.method, tt.path, "", "")
@@ -80,6 +84,24 @@ func TestPostRoutes(t *testing.T) {
 		}
 		if rec.Code == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != "Bearer" {
 			t.Error("missing Bearer challenge")
+		}
+	}
+}
+
+// TestReactionHandlerInvalidRequests checks invalid post IDs and reaction names on both routes.
+func TestReactionHandlerInvalidRequests(t *testing.T) {
+	mux := postTestMux(nil)
+	token := postTestToken(t, uuid.NewString())
+	invalidPaths := []string{"/api/v1/posts/invalid/reactions/like"}
+	for _, reactionType := range []string{"  ", strings.Repeat("a", 33), "\x00", string([]byte{0xff})} {
+		invalidPaths = append(invalidPaths, "/api/v1/posts/"+uuid.NewString()+"/reactions/"+url.PathEscape(reactionType))
+	}
+	for _, path := range invalidPaths {
+		for _, method := range []string{http.MethodPut, http.MethodDelete} {
+			rec := postRequest(mux, method, path, token, "")
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("%s %s = %d, want 400", method, path, rec.Code)
+			}
 		}
 	}
 }

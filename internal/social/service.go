@@ -14,6 +14,9 @@ import (
 // ErrInvalidPost indicates invalid post content or identifiers.
 var ErrInvalidPost = errors.New("invalid post")
 
+// ErrInvalidReaction indicates an invalid reaction type.
+var ErrInvalidReaction = errors.New("reaction type must contain 1–32 characters and cannot be blank")
+
 // Service manages social interactions.
 type Service struct {
 	repo *Repository
@@ -70,21 +73,21 @@ func validatePostPayload(payload PostPayload) ([]string, error) {
 }
 
 // getPost returns a post or tombstone using a validated identifier.
-func (s *Service) getPost(ctx context.Context, rawID string) (Post, error) {
+func (s *Service) getPost(ctx context.Context, viewerID, rawID string) (Post, error) {
 	id, err := uuid.Parse(rawID)
 	if err != nil {
 		return Post{}, fmt.Errorf("%w: post ID must be a UUID", ErrInvalidPost)
 	}
-	return s.repo.findPost(ctx, id.String())
+	return s.repo.findPost(ctx, viewerID, id.String())
 }
 
 // listPosts returns a page without counting the entire feed.
-func (s *Service) listPosts(ctx context.Context, rawLimit, rawCursor string) (PostPage, error) {
+func (s *Service) listPosts(ctx context.Context, viewerID, rawLimit, rawCursor string) (PostPage, error) {
 	limit, cursor, err := parsePostPage(rawLimit, rawCursor)
 	if err != nil {
 		return PostPage{}, err
 	}
-	posts, err := s.repo.listRootPosts(ctx, limit+1, cursor)
+	posts, err := s.repo.listRootPosts(ctx, viewerID, limit+1, cursor)
 	if err != nil {
 		return PostPage{}, err
 	}
@@ -92,7 +95,7 @@ func (s *Service) listPosts(ctx context.Context, rawLimit, rawCursor string) (Po
 }
 
 // listReplies returns a page of direct replies to a validated parent.
-func (s *Service) listReplies(ctx context.Context, rawParentID, rawLimit, rawCursor string) (PostPage, error) {
+func (s *Service) listReplies(ctx context.Context, viewerID, rawParentID, rawLimit, rawCursor string) (PostPage, error) {
 	parentID, err := uuid.Parse(rawParentID)
 	if err != nil {
 		return PostPage{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
@@ -101,9 +104,40 @@ func (s *Service) listReplies(ctx context.Context, rawParentID, rawLimit, rawCur
 	if err != nil {
 		return PostPage{}, err
 	}
-	posts, err := s.repo.listReplies(ctx, parentID.String(), limit+1, cursor)
+	posts, err := s.repo.listReplies(ctx, viewerID, parentID.String(), limit+1, cursor)
 	if err != nil {
 		return PostPage{}, err
 	}
 	return buildPostPage(posts, limit)
+}
+
+// addReaction validates the target and type before ensuring the account's reaction exists.
+func (s *Service) addReaction(ctx context.Context, accountID, rawPostID, reactionType string) error {
+	postID, err := validateReaction(rawPostID, reactionType)
+	if err != nil {
+		return err
+	}
+	return s.repo.addReaction(ctx, accountID, postID, reactionType)
+}
+
+// removeReaction validates the target and type before removing the account's reaction.
+func (s *Service) removeReaction(ctx context.Context, accountID, rawPostID, reactionType string) error {
+	postID, err := validateReaction(rawPostID, reactionType)
+	if err != nil {
+		return err
+	}
+	return s.repo.removeReaction(ctx, accountID, postID, reactionType)
+}
+
+// validateReaction validates the reaction name and returns a canonical post ID.
+func validateReaction(rawPostID, reactionType string) (string, error) {
+	postID, err := uuid.Parse(rawPostID)
+	if err != nil {
+		return "", fmt.Errorf("%w: post ID must be a UUID", ErrInvalidPost)
+	}
+	if !utf8.ValidString(reactionType) || strings.ContainsRune(reactionType, '\x00') ||
+		strings.TrimSpace(reactionType) == "" || utf8.RuneCountInString(reactionType) > 32 {
+		return "", ErrInvalidReaction
+	}
+	return postID.String(), nil
 }

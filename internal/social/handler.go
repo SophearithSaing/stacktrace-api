@@ -24,17 +24,15 @@ func NewHandler(service *Service) *Handler {
 
 // createPost accepts authenticated content and returns the created root post.
 func (h *Handler) createPost(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.PrincipalFromContext(r.Context())
+	accountID, ok := authenticatedAccountID(w, r)
 	if !ok {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", auth.ErrUnauthenticated.Error())
 		return
 	}
 	payload, ok := readPostPayload(w, r)
 	if !ok {
 		return
 	}
-	post, err := h.service.createPost(r.Context(), principal.AccountID, payload)
+	post, err := h.service.createPost(r.Context(), accountID, payload)
 	if err != nil {
 		h.writeError(w, r, err, "could not create post")
 		return
@@ -44,17 +42,15 @@ func (h *Handler) createPost(w http.ResponseWriter, r *http.Request) {
 
 // createReply accepts authenticated content and replies to the post identified by the URL.
 func (h *Handler) createReply(w http.ResponseWriter, r *http.Request) {
-	principal, ok := auth.PrincipalFromContext(r.Context())
+	accountID, ok := authenticatedAccountID(w, r)
 	if !ok {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", auth.ErrUnauthenticated.Error())
 		return
 	}
 	payload, ok := readPostPayload(w, r)
 	if !ok {
 		return
 	}
-	post, err := h.service.createReply(r.Context(), principal.AccountID, r.PathValue("post_id"), payload)
+	post, err := h.service.createReply(r.Context(), accountID, r.PathValue("post_id"), payload)
 	if err != nil {
 		h.writeError(w, r, err, "could not create reply")
 		return
@@ -81,7 +77,11 @@ func readPostPayload(w http.ResponseWriter, r *http.Request) (PostPayload, bool)
 
 // getPost returns a post or its deletion tombstone.
 func (h *Handler) getPost(w http.ResponseWriter, r *http.Request) {
-	post, err := h.service.getPost(r.Context(), r.PathValue("post_id"))
+	accountID, ok := authenticatedAccountID(w, r)
+	if !ok {
+		return
+	}
+	post, err := h.service.getPost(r.Context(), accountID, r.PathValue("post_id"))
 	if err != nil {
 		h.writeError(w, r, err, "could not get post")
 		return
@@ -91,12 +91,16 @@ func (h *Handler) getPost(w http.ResponseWriter, r *http.Request) {
 
 // listPosts returns a cursor-paginated root-post feed.
 func (h *Handler) listPosts(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := authenticatedAccountID(w, r)
+	if !ok {
+		return
+	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query["limit"]) > 1 || len(query["cursor"]) > 1 {
 		h.writeError(w, r, ErrInvalidPage, "could not list posts")
 		return
 	}
-	page, err := h.service.listPosts(r.Context(), query.Get("limit"), query.Get("cursor"))
+	page, err := h.service.listPosts(r.Context(), accountID, query.Get("limit"), query.Get("cursor"))
 	if err != nil {
 		h.writeError(w, r, err, "could not list posts")
 		return
@@ -106,17 +110,58 @@ func (h *Handler) listPosts(w http.ResponseWriter, r *http.Request) {
 
 // listReplies returns a cursor-paginated page of direct replies in chronological order.
 func (h *Handler) listReplies(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := authenticatedAccountID(w, r)
+	if !ok {
+		return
+	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(query["limit"]) > 1 || len(query["cursor"]) > 1 {
 		h.writeError(w, r, ErrInvalidPage, "could not list replies")
 		return
 	}
-	page, err := h.service.listReplies(r.Context(), r.PathValue("post_id"), query.Get("limit"), query.Get("cursor"))
+	page, err := h.service.listReplies(r.Context(), accountID, r.PathValue("post_id"), query.Get("limit"), query.Get("cursor"))
 	if err != nil {
 		h.writeError(w, r, err, "could not list replies")
 		return
 	}
 	response.JSON(w, http.StatusOK, page)
+}
+
+// addReaction ensures that the authenticated account's reaction exists.
+func (h *Handler) addReaction(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := authenticatedAccountID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.service.addReaction(r.Context(), accountID, r.PathValue("post_id"), r.PathValue("reaction_type")); err != nil {
+		h.writeError(w, r, err, "could not add reaction")
+		return
+	}
+	response.NoContent(w)
+}
+
+// removeReaction ensures that only the authenticated account's reaction is removed.
+func (h *Handler) removeReaction(w http.ResponseWriter, r *http.Request) {
+	accountID, ok := authenticatedAccountID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.service.removeReaction(r.Context(), accountID, r.PathValue("post_id"), r.PathValue("reaction_type")); err != nil {
+		h.writeError(w, r, err, "could not remove reaction")
+		return
+	}
+	response.NoContent(w)
+}
+
+// authenticatedAccountID returns the verified account ID or writes a Bearer challenge.
+func authenticatedAccountID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", auth.ErrUnauthenticated.Error())
+		return "", false
+	}
+	return principal.AccountID, true
 }
 
 // writeError maps social errors to HTTP responses and logs unexpected failures.
@@ -128,10 +173,14 @@ func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error, 
 		response.Error(w, http.StatusBadRequest, "INVALID_MENTIONS", ErrInvalidMentions.Error())
 	case errors.Is(err, ErrInvalidPage):
 		response.Error(w, http.StatusBadRequest, "INVALID_PAGINATION", ErrInvalidPage.Error())
-	case errors.Is(err, ErrAuthorUnavailable):
-		response.Error(w, http.StatusForbidden, "ACCOUNT_UNAVAILABLE", ErrAuthorUnavailable.Error())
+	case errors.Is(err, ErrAccountUnavailable):
+		response.Error(w, http.StatusForbidden, "ACCOUNT_UNAVAILABLE", ErrAccountUnavailable.Error())
 	case errors.Is(err, ErrPostNotFound):
 		response.Error(w, http.StatusNotFound, "POST_NOT_FOUND", ErrPostNotFound.Error())
+	case errors.Is(err, ErrInvalidReaction):
+		response.Error(w, http.StatusBadRequest, "INVALID_REACTION", ErrInvalidReaction.Error())
+	case errors.Is(err, ErrPostDeleted):
+		response.Error(w, http.StatusConflict, "POST_DELETED", ErrPostDeleted.Error())
 	default:
 		slog.ErrorContext(r.Context(), message, "error", err)
 		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", message)

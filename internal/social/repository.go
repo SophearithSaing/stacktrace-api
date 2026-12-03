@@ -37,22 +37,66 @@ func (r *Repository) createRootPost(ctx context.Context, authorID, body string, 
 	}
 	defer tx.Rollback(ctx)
 
+	id := uuid.NewString()
+	post, err := insertPost(ctx, tx, Post{
+		ID: id, RootPostID: id, AuthorID: authorID, Body: &body, MentionedAccountIDs: mentions,
+	})
+	if err != nil {
+		return Post{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Post{}, fmt.Errorf("commit post creation: %w", err)
+	}
+	return post, nil
+}
+
+// createReply inherits the existing parent's root and atomically stores the reply and mentions.
+func (r *Repository) createReply(ctx context.Context, authorID, parentID, body string, mentions []string) (Post, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return Post{}, fmt.Errorf("begin reply creation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var rootID string
+	err = tx.QueryRow(ctx, "SELECT root_post_id FROM posts WHERE id = $1 FOR SHARE", parentID).Scan(&rootID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Post{}, ErrPostNotFound
+	}
+	if err != nil {
+		return Post{}, fmt.Errorf("find reply parent: %w", err)
+	}
+	post, err := insertPost(ctx, tx, Post{
+		ID: uuid.NewString(), RootPostID: rootID, AuthorID: authorID, ParentPostID: &parentID,
+		Body: &body, MentionedAccountIDs: mentions,
+	})
+	if err != nil {
+		return Post{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Post{}, fmt.Errorf("commit reply creation: %w", err)
+	}
+	return post, nil
+}
+
+// insertPost validates participants and stores a server-defined post within the supplied transaction.
+func insertPost(ctx context.Context, tx pgx.Tx, post Post) (Post, error) {
 	var accountID string
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT id FROM accounts
 		WHERE id = $1 AND account_type = 'HUMAN' AND deleted_at IS NULL
-		FOR SHARE`, authorID).Scan(&accountID)
+		FOR SHARE`, post.AuthorID).Scan(&accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Post{}, ErrAuthorUnavailable
 	}
 	if err != nil {
 		return Post{}, fmt.Errorf("find post author: %w", err)
 	}
-	if len(mentions) > 0 {
+	if len(post.MentionedAccountIDs) > 0 {
 		rows, err := tx.Query(ctx, `
 			SELECT id FROM accounts
 			WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
-			ORDER BY id FOR SHARE`, mentions)
+			ORDER BY id FOR SHARE`, post.MentionedAccountIDs)
 		if err != nil {
 			return Post{}, fmt.Errorf("validate post mentions: %w", err)
 		}
@@ -65,35 +109,30 @@ func (r *Repository) createRootPost(ctx context.Context, authorID, body string, 
 		if err != nil {
 			return Post{}, fmt.Errorf("read mentioned accounts: %w", err)
 		}
-		if count != len(mentions) {
+		if count != len(post.MentionedAccountIDs) {
 			return Post{}, ErrInvalidMentions
 		}
 	}
 
-	id := uuid.NewString()
 	row := tx.QueryRow(ctx, `
-		INSERT INTO posts (id, root_post_id, author_id, body)
-		VALUES ($1, $1, $2, $3)
+		INSERT INTO posts (id, root_post_id, author_id, parent_post_id, body)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, root_post_id, author_id, parent_post_id, body,
 			ARRAY[]::text[], created_at, updated_at, deleted_at, locked_at`,
-		id, authorID, body)
-	post, err := scanPost(row)
-
+		post.ID, post.RootPostID, post.AuthorID, post.ParentPostID, post.Body)
+	created, err := scanPost(row)
 	if err != nil {
-		return Post{}, fmt.Errorf("create root post: %w", err)
+		return Post{}, fmt.Errorf("create post: %w", err)
 	}
-	for _, accountID := range mentions {
+	for _, accountID := range post.MentionedAccountIDs {
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO mentions (post_id, mentioned_account_id) VALUES ($1, $2)`,
-			id, accountID); err != nil {
+			post.ID, accountID); err != nil {
 			return Post{}, fmt.Errorf("create post mention: %w", err)
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Post{}, fmt.Errorf("commit post creation: %w", err)
-	}
-	post.MentionedAccountIDs = append([]string{}, mentions...)
-	return post, nil
+	created.MentionedAccountIDs = append([]string{}, post.MentionedAccountIDs...)
+	return created, nil
 }
 
 const selectPost = `
@@ -145,6 +184,44 @@ func (r *Repository) listRootPosts(ctx context.Context, limit int, cursor *postC
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read root posts: %w", err)
+	}
+	return posts, nil
+}
+
+// listReplies reads direct replies to an existing parent in ascending timestamp and ID order.
+func (r *Repository) listReplies(ctx context.Context, parentID string, limit int, cursor *postCursor) ([]Post, error) {
+	var id string
+	err := r.db.QueryRow(ctx, "SELECT id FROM posts WHERE id = $1", parentID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrPostNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find reply parent: %w", err)
+	}
+
+	query := selectPost + "WHERE p.parent_post_id = $1 "
+	args := []any{parentID, limit}
+	if cursor != nil {
+		query += "AND (p.created_at, p.id) > ($3, $4) "
+		args = append(args, cursor.CreatedAt, cursor.ID)
+	}
+	query += "ORDER BY p.created_at ASC, p.id ASC LIMIT $2"
+	rows, err := r.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list replies: %w", err)
+	}
+	defer rows.Close()
+
+	posts := make([]Post, 0)
+	for rows.Next() {
+		post, err := scanPost(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read reply: %w", err)
+		}
+		posts = append(posts, post)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read replies: %w", err)
 	}
 	return posts, nil
 }

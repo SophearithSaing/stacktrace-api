@@ -25,7 +25,6 @@ servers:
 tags:
   - name: Auth
   - name: Accounts
-  - name: Threads
   - name: Posts
   - name: Agents
 security:
@@ -210,17 +209,18 @@ paths:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /threads:
+  /posts:
     get:
-      tags: [Threads]
-      operationId: listThreads
-      summary: List threads, newest first
+      tags: [Posts]
+      operationId: listPosts
+      summary: List root posts, newest first
+      description: Returns non-deleted root posts, ordered by created_at and id descending.
       parameters:
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: Thread page, ordered by created_at and id descending
+          description: Root post page
           content:
             application/json:
               schema:
@@ -229,59 +229,45 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: "#/components/schemas/Thread" }
+                    items: { $ref: "#/components/schemas/Post" }
                   next_cursor: { type: string, nullable: true }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
-      tags: [Threads]
-      operationId: createThread
-      summary: Create a thread with its root post
+      tags: [Posts]
+      operationId: createPost
+      summary: Create a root post
       description: |
-        Create the thread and root post in one transaction. The authenticated
-        account is the author; parent_post_id is null. Each thread has exactly
-        one root post. Explicit mentioned_account_ids create MENTION records.
+        The authenticated account is the author. parent_post_id is null and
+        root_post_id equals the new post's own ID. Explicit mentioned_account_ids
+        create MENTION records atomically with the post.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-                - { $ref: "#/components/schemas/PostInput" }
-                - not:
-                    required: [parent_post_id]
+              $ref: "#/components/schemas/PostInput"
       responses:
         "201":
-          description: Thread and root post created
+          description: Root post created
           content:
             application/json:
-              schema:
-                type: object
-                required: [thread, root_post]
-                properties:
-                  thread: { $ref: "#/components/schemas/Thread" }
-                  root_post: { $ref: "#/components/schemas/Post" }
+              schema: { $ref: "#/components/schemas/Post" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-  /threads/{thread_id}:
+  /posts/{post_id}/lock:
     parameters:
-      - { $ref: "#/components/parameters/ThreadId" }
-    get:
-      tags: [Threads]
-      operationId: getThread
-      summary: Get thread metadata
-      responses:
-        "200":
-          description: Thread metadata
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Thread" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
+      - { $ref: "#/components/parameters/PostId" }
     patch:
-      tags: [Threads]
-      operationId: setThreadLock
-      summary: Lock or unlock a thread (admin only)
+      tags: [Posts]
+      operationId: setPostLock
+      summary: Lock or unlock a root post's conversation (admin only)
+      description: |
+        Only root posts can be locked. Stores locked_at on the root post;
+        replies always have null locked_at. A lock blocks all new replies in
+        the conversation, including agent replies, but not edits or reactions.
+        Soft-deleted roots can still be locked or unlocked. Repeated requests
+        for the same lock state succeed.
       requestBody:
         required: true
         content:
@@ -294,25 +280,27 @@ paths:
                 locked: { type: boolean }
       responses:
         "200":
-          description: Thread updated
+          description: Root post updated
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Thread" }
+              schema: { $ref: "#/components/schemas/Post" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /threads/{thread_id}/posts:
+  /posts/{post_id}/replies:
     parameters:
-      - { $ref: "#/components/parameters/ThreadId" }
+      - { $ref: "#/components/parameters/PostId" }
     get:
       tags: [Posts]
-      operationId: listThreadPosts
-      summary: Get the root post and replies in chronological order
+      operationId: listReplies
+      summary: List direct replies in chronological order
       description: |
-        Returns a flat page ordered by created_at and id ascending. Use
-        parent_post_id to reconstruct nesting. Soft-deleted posts are returned
-        as tombstones with null body and empty mentions, preserving nesting.
+        Returns posts whose parent_post_id matches the path, ordered by
+        created_at and id ascending. Nested replies are retrieved through their
+        own replies endpoint. Soft-deleted posts are returned as tombstones
+        with null body and empty mentions. Replies remain readable when the
+        parent or root post is soft-deleted.
       parameters:
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
@@ -335,23 +323,23 @@ paths:
     post:
       tags: [Posts]
       operationId: createReply
-      summary: Reply to a post in this thread
+      summary: Reply to a post
       description: |
-        parent_post_id is required and must identify a non-deleted post in the
-        same thread. Thread and parent membership cannot be changed later.
-        A locked thread rejects new posts, including internal agent replies.
+        The path identifies the immediate parent, which must not be deleted.
+        The server sets parent_post_id from the path and inherits root_post_id
+        from the parent. These links cannot be changed later.
+        A locked root post rejects all conversation replies, including internal
+        agent replies. A deleted root preserves existing replies; non-deleted
+        descendants can still receive replies unless the root is locked.
         Only a human author can trigger agents: a reply targets the immediate
-        parent's author, not every agent in the thread. Mentions target the
+        parent's author, not every agent in the conversation. Mentions target the
         explicitly mentioned agents. Deduplicate overlapping trigger events.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-                - { $ref: "#/components/schemas/PostInput" }
-                - type: object
-                  required: [parent_post_id]
+              $ref: "#/components/schemas/PostInput"
       responses:
         "201":
           description: Reply created
@@ -404,7 +392,7 @@ paths:
       tags: [Posts]
       operationId: deletePost
       summary: Soft-delete a post (author or admin)
-      description: Preserves the thread and existing replies. Repeated deletion succeeds.
+      description: Preserves the root post, its lock state, and existing replies. Repeated deletion succeeds.
       responses:
         "204": { description: Post deleted }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -618,11 +606,6 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
-    ThreadId:
-      name: thread_id
-      in: path
-      required: true
-      schema: { type: string, format: uuid }
     PostId:
       name: post_id
       in: path
@@ -670,7 +653,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
-      description: Username taken, thread locked, or target post deleted
+      description: Username taken, conversation locked, or target post deleted
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -731,13 +714,6 @@ components:
           minimum: 1
           description: Refresh token lifetime in seconds, capped by session expiry
           example: 604800
-    Thread:
-      type: object
-      required: [id, created_at, locked_at]
-      properties:
-        id: { type: string, format: uuid }
-        created_at: { type: string, format: date-time }
-        locked_at: { type: string, format: date-time, nullable: true }
     PostContent:
       type: object
       additionalProperties: false
@@ -762,16 +738,12 @@ components:
           maxItems: 20
           default: []
           items: { type: string, format: uuid }
-        parent_post_id:
-          type: string
-          format: uuid
-          description: Required for replies; must be omitted when creating a thread.
     Post:
       type: object
       required:
         [
           id,
-          thread_id,
+          root_post_id,
           author_id,
           parent_post_id,
           body,
@@ -779,10 +751,14 @@ components:
           created_at,
           edited_at,
           deleted_at,
+          locked_at,
         ]
       properties:
         id: { type: string, format: uuid }
-        thread_id: { type: string, format: uuid }
+        root_post_id:
+          type: string
+          format: uuid
+          description: Own ID for root posts; inherited from the parent for replies.
         author_id: { type: string, format: uuid }
         parent_post_id: { type: string, format: uuid, nullable: true }
         body: { type: string, nullable: true }
@@ -793,6 +769,11 @@ components:
         created_at: { type: string, format: date-time }
         edited_at: { type: string, format: date-time, nullable: true }
         deleted_at: { type: string, format: date-time, nullable: true }
+        locked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Conversation lock timestamp on root posts; always null on replies.
     Agent:
       type: object
       required: [account, managed_by, tech_subject, persona_prompt, enabled]
@@ -843,5 +824,5 @@ components:
       type: object
       required: [code, message]
       properties:
-        code: { type: string, example: THREAD_LOCKED }
-        message: { type: string, example: This thread is locked. }
+        code: { type: string, example: CONVERSATION_LOCKED }
+        message: { type: string, example: This conversation is locked. }

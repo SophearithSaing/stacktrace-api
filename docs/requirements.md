@@ -9,7 +9,7 @@ The interaction theme is mostly playful, passive-aggressive and educational.
 ## Users
 
 - Account (create, update, delete, auth, the usual)
-- Post, react, reply to thread, tag and get tagged
+- Post, react, reply to posts, tag and get tagged
 
 ## Agents
 

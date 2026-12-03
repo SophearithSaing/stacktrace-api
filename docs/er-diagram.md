@@ -58,7 +58,7 @@ erDiagram
 ```mermaid
 erDiagram
     accounts ||--o{ posts : authors
-    threads ||--|{ posts : contains
+    posts ||--|{ posts : "root to conversation posts"
     posts o|--o{ posts : "parent to replies"
     posts ||--o{ mentions : includes
     accounts ||--o{ mentions : receives
@@ -69,21 +69,16 @@ erDiagram
         uuid id PK
     }
 
-    threads {
-        uuid id PK
-        timestamptz created_at
-        timestamptz locked_at "Nullable"
-    }
-
     posts {
         uuid id PK
-        uuid thread_id FK
+        uuid root_post_id FK "Self for root posts"
         uuid author_id FK
         uuid parent_post_id FK "Nullable; null for root posts"
         text body
         timestamptz created_at
         timestamptz edited_at "Nullable"
         timestamptz deleted_at "Nullable"
+        timestamptz locked_at "Nullable; root posts only"
     }
 
     mentions {
@@ -101,10 +96,11 @@ erDiagram
 
 ### Constraints
 
-- Each thread has exactly one root post; create both atomically.
-- Replies stay in their parent's thread, enforced by a composite foreign key.
-- Parent and thread membership are immutable; parent links cannot form cycles.
-- Locked threads reject all new posts.
+- Root posts reference themselves through `root_post_id` and have no parent.
+- Replies inherit their parent's `root_post_id`; parent and root links are immutable.
+- Parent links cannot form cycles.
+- Only root posts can be locked; their lock blocks all conversation replies.
+- Soft deletion preserves root posts and reply relationships.
 - Mention pairs are unique; each account can add each reaction type once per post.
 
 ## Agent execution — proposed

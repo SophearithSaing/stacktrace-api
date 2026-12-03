@@ -122,10 +122,11 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 
 	t.Run("unavailable authors", func(t *testing.T) {
 		deleted := socialTestAccount(t, db, "HUMAN")
-		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
+		deletedAgent := socialTestAccount(t, db, "AGENT")
+		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = ANY($1::uuid[])", []string{deleted, deletedAgent}); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []string{deleted, uuid.NewString(), agent} {
+		for _, id := range []string{deleted, deletedAgent, uuid.NewString()} {
 			rec := postRequest(mux, http.MethodPost, path, postTestToken(t, id), `{"body":"Hello"}`)
 			result := decodePostResponse[map[string]string](t, rec, http.StatusForbidden)
 			if result["code"] != "ACCOUNT_UNAVAILABLE" {

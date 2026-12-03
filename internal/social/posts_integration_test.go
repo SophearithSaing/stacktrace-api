@@ -147,10 +147,11 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 
 	t.Run("unavailable authors", func(t *testing.T) {
 		deletedAuthor := socialTestAccount(t, db, "HUMAN")
-		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deletedAuthor); err != nil {
+		deletedAgent := socialTestAccount(t, db, "AGENT")
+		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = ANY($1::uuid[])", []string{deletedAuthor, deletedAgent}); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []string{deletedAuthor, agent, uuid.NewString()} {
+		for _, id := range []string{deletedAuthor, deletedAgent, uuid.NewString()} {
 			rec := postRequest(mux, http.MethodPost, "/api/v1/posts", postTestToken(t, id), `{"body":"Hello"}`)
 			result := decodePostResponse[map[string]string](t, rec, http.StatusForbidden)
 			if result["code"] != "ACCOUNT_UNAVAILABLE" {

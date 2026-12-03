@@ -56,7 +56,7 @@ func postRequest(mux *http.ServeMux, method, path, token, body string) *httptest
 	return rec
 }
 
-// TestPostRoutes checks authentication, method restrictions, and unimplemented routes.
+// TestPostRoutes checks authentication, method restrictions, and unknown routes.
 func TestPostRoutes(t *testing.T) {
 	mux := postTestMux(nil)
 	for _, tt := range []struct {
@@ -69,7 +69,10 @@ func TestPostRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/posts/" + uuid.NewString(), http.StatusUnauthorized},
 		{http.MethodPut, "/api/v1/posts", http.StatusMethodNotAllowed},
 		{http.MethodPatch, "/api/v1/posts/" + uuid.NewString(), http.StatusMethodNotAllowed},
-		{http.MethodGet, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusUnauthorized},
+		{http.MethodPost, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusUnauthorized},
+		{http.MethodPut, "/api/v1/posts/" + uuid.NewString() + "/replies", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/unknown", http.StatusNotFound},
 	} {
 		rec := postRequest(mux, tt.method, tt.path, "", "")
 		if rec.Code != tt.status {
@@ -94,9 +97,11 @@ func TestPostHandlerInvalidRequests(t *testing.T) {
 		`{"body":"` + strings.Repeat("a", 128*1024) + `"}`,
 		strings.Repeat(" ", 128*1024) + `{"body":"Hello"}`,
 	} {
-		rec := postRequest(mux, http.MethodPost, "/api/v1/posts", token, body)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("invalid body returned %d, want 400", rec.Code)
+		for _, path := range []string{"/api/v1/posts", "/api/v1/posts/" + uuid.NewString() + "/replies"} {
+			rec := postRequest(mux, http.MethodPost, path, token, body)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("invalid body for %s returned %d, want 400", path, rec.Code)
+			}
 		}
 	}
 	for _, path := range []string{
@@ -106,11 +111,21 @@ func TestPostHandlerInvalidRequests(t *testing.T) {
 		"/api/v1/posts?limit=1&limit=2",
 		"/api/v1/posts?cursor=a&cursor=b",
 		"/api/v1/posts?limit=1;invalid",
+		"/api/v1/posts/invalid/replies",
+		"/api/v1/posts/" + uuid.NewString() + "/replies?limit=0",
+		"/api/v1/posts/" + uuid.NewString() + "/replies?cursor=bad",
+		"/api/v1/posts/" + uuid.NewString() + "/replies?limit=1&limit=2",
+		"/api/v1/posts/" + uuid.NewString() + "/replies?cursor=a&cursor=b",
+		"/api/v1/posts/" + uuid.NewString() + "/replies?limit=1;invalid",
 	} {
 		rec := postRequest(mux, http.MethodGet, path, token, "")
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s returned %d, want 400", path, rec.Code)
 		}
+	}
+	rec := postRequest(mux, http.MethodPost, "/api/v1/posts/invalid/replies", token, `{"body":"Hello"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid reply parent returned %d, want 400", rec.Code)
 	}
 }
 

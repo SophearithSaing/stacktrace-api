@@ -30,16 +30,8 @@ func (h *Handler) createPost(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", auth.ErrUnauthenticated.Error())
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	var payload PostPayload
-	if err := decoder.Decode(&payload); err != nil {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid post request")
-		return
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "request must contain one JSON object")
+	payload, ok := readPostPayload(w, r)
+	if !ok {
 		return
 	}
 	post, err := h.service.createPost(r.Context(), principal.AccountID, payload)
@@ -48,6 +40,43 @@ func (h *Handler) createPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.JSON(w, http.StatusCreated, post)
+}
+
+// createReply accepts authenticated content and replies to the post identified by the URL.
+func (h *Handler) createReply(w http.ResponseWriter, r *http.Request) {
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		response.Error(w, http.StatusUnauthorized, "UNAUTHORIZED", auth.ErrUnauthenticated.Error())
+		return
+	}
+	payload, ok := readPostPayload(w, r)
+	if !ok {
+		return
+	}
+	post, err := h.service.createReply(r.Context(), principal.AccountID, r.PathValue("post_id"), payload)
+	if err != nil {
+		h.writeError(w, r, err, "could not create reply")
+		return
+	}
+	response.JSON(w, http.StatusCreated, post)
+}
+
+// readPostPayload decodes one bounded JSON payload and writes errors for invalid requests.
+func readPostPayload(w http.ResponseWriter, r *http.Request) (PostPayload, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var payload PostPayload
+	if err := decoder.Decode(&payload); err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid post request")
+		return PostPayload{}, false
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "request must contain one JSON object")
+		return PostPayload{}, false
+	}
+	return payload, true
 }
 
 // getPost returns a post or its deletion tombstone.
@@ -70,6 +99,21 @@ func (h *Handler) listPosts(w http.ResponseWriter, r *http.Request) {
 	page, err := h.service.listPosts(r.Context(), query.Get("limit"), query.Get("cursor"))
 	if err != nil {
 		h.writeError(w, r, err, "could not list posts")
+		return
+	}
+	response.JSON(w, http.StatusOK, page)
+}
+
+// listReplies returns a cursor-paginated page of direct replies in chronological order.
+func (h *Handler) listReplies(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["limit"]) > 1 || len(query["cursor"]) > 1 {
+		h.writeError(w, r, ErrInvalidPage, "could not list replies")
+		return
+	}
+	page, err := h.service.listReplies(r.Context(), r.PathValue("post_id"), query.Get("limit"), query.Get("cursor"))
+	if err != nil {
+		h.writeError(w, r, err, "could not list replies")
 		return
 	}
 	response.JSON(w, http.StatusOK, page)

@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestCreatePostInvalid checks content and mention validation without database access.
+// TestCreatePostInvalid checks shared post and reply validation without database access.
 func TestCreatePostInvalid(t *testing.T) {
 	id := uuid.NewString()
 	for _, tt := range []struct {
@@ -30,7 +30,24 @@ func TestCreatePostInvalid(t *testing.T) {
 			if !errors.Is(err, ErrInvalidPost) {
 				t.Fatalf("error = %v, want invalid post", err)
 			}
+			_, err = NewService(nil).createReply(t.Context(), id, id, tt.payload)
+			if !errors.Is(err, ErrInvalidPost) {
+				t.Fatalf("reply error = %v, want invalid post", err)
+			}
 		})
+	}
+}
+
+// TestReplyInvalidParent checks that reply writes and reads reject malformed parent IDs.
+func TestReplyInvalidParent(t *testing.T) {
+	service := NewService(nil)
+	_, err := service.createReply(t.Context(), uuid.NewString(), "invalid", PostPayload{Body: "Hello"})
+	if !errors.Is(err, ErrInvalidPost) {
+		t.Fatalf("create error = %v, want invalid post", err)
+	}
+	_, err = service.listReplies(t.Context(), "invalid", "", "")
+	if !errors.Is(err, ErrInvalidPost) {
+		t.Fatalf("list error = %v, want invalid post", err)
 	}
 }
 

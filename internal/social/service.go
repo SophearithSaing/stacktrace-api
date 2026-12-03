@@ -26,25 +26,47 @@ func NewService(repo *Repository) *Service {
 
 // createPost validates content without changing its formatting.
 func (s *Service) createPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
+	mentions, err := validatePostPayload(payload)
+	if err != nil {
+		return Post{}, err
+	}
+	return s.repo.createRootPost(ctx, authorID, payload.Body, mentions)
+}
+
+// createReply validates the parent identifier and content before storing a reply.
+func (s *Service) createReply(ctx context.Context, authorID, rawParentID string, payload PostPayload) (Post, error) {
+	parentID, err := uuid.Parse(rawParentID)
+	if err != nil {
+		return Post{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
+	}
+	mentions, err := validatePostPayload(payload)
+	if err != nil {
+		return Post{}, err
+	}
+	return s.repo.createReply(ctx, authorID, parentID.String(), payload.Body, mentions)
+}
+
+// validatePostPayload validates content and returns a canonical, sorted mention set.
+func validatePostPayload(payload PostPayload) ([]string, error) {
 	if !utf8.ValidString(payload.Body) || strings.ContainsRune(payload.Body, '\x00') ||
 		strings.TrimSpace(payload.Body) == "" || utf8.RuneCountInString(payload.Body) > 10000 {
-		return Post{}, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
+		return nil, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
 	}
 	if len(payload.MentionedAccountIDs) > 20 {
-		return Post{}, fmt.Errorf("%w: at most 20 mentioned accounts are allowed", ErrInvalidPost)
+		return nil, fmt.Errorf("%w: at most 20 mentioned accounts are allowed", ErrInvalidPost)
 	}
 	mentions := make([]string, 0, len(payload.MentionedAccountIDs))
 	seen := make(map[uuid.UUID]bool, len(payload.MentionedAccountIDs))
 	for _, raw := range payload.MentionedAccountIDs {
 		id, err := uuid.Parse(raw)
 		if err != nil || seen[id] {
-			return Post{}, fmt.Errorf("%w: mentioned account IDs must be valid and unique", ErrInvalidPost)
+			return nil, fmt.Errorf("%w: mentioned account IDs must be valid and unique", ErrInvalidPost)
 		}
 		seen[id] = true
 		mentions = append(mentions, id.String())
 	}
 	sort.Strings(mentions)
-	return s.repo.createRootPost(ctx, authorID, payload.Body, mentions)
+	return mentions, nil
 }
 
 // getPost returns a post or tombstone using a validated identifier.
@@ -66,14 +88,22 @@ func (s *Service) listPosts(ctx context.Context, rawLimit, rawCursor string) (Po
 	if err != nil {
 		return PostPage{}, err
 	}
-	page := PostPage{Items: posts}
-	if len(posts) > limit {
-		page.Items = posts[:limit]
-		next, err := encodePostCursor(page.Items[limit-1])
-		if err != nil {
-			return PostPage{}, fmt.Errorf("encode post cursor: %w", err)
-		}
-		page.NextCursor = &next
+	return buildPostPage(posts, limit)
+}
+
+// listReplies returns a page of direct replies to a validated parent.
+func (s *Service) listReplies(ctx context.Context, rawParentID, rawLimit, rawCursor string) (PostPage, error) {
+	parentID, err := uuid.Parse(rawParentID)
+	if err != nil {
+		return PostPage{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
 	}
-	return page, nil
+	limit, cursor, err := parsePostPage(rawLimit, rawCursor)
+	if err != nil {
+		return PostPage{}, err
+	}
+	posts, err := s.repo.listReplies(ctx, parentID.String(), limit+1, cursor)
+	if err != nil {
+		return PostPage{}, err
+	}
+	return buildPostPage(posts, limit)
 }

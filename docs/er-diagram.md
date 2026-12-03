@@ -53,7 +53,7 @@ erDiagram
 - Login and rotation are atomic; token reuse revokes the session.
 - Session expiry caps token lifetime; logout does not invalidate issued access JWTs.
 
-## Social interactions — schema implemented
+## Social interactions — implemented
 
 ```mermaid
 erDiagram
@@ -98,7 +98,7 @@ erDiagram
 
 - Root posts reference themselves through `root_post_id` and have no parent.
 - Replies share their parent's `root_post_id`, enforced by a composite foreign key.
-- Repository writes will enforce immutable identity and links and prevent parent cycles (proposed).
+- Repository inserts generate fresh IDs and inherit roots from existing parents, preventing parent cycles.
 - Only root posts can carry `locked_at`.
 - Soft deletion preserves root posts and reply relationships.
 - Mention pairs are unique; each account can add each reaction type once per post.

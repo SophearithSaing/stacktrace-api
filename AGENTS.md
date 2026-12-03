@@ -9,4 +9,5 @@
 - Keep operational actions deliberate and separate.
 - Test behavior at the appropriate layer without unnecessary duplication.
 - Keep comments and documentation concise and purposeful.
+- Add concise GoDoc comments to every function and method, including unexported ones and tests.
 - Follow existing patterns and stay within the requested scope.

@@ -3,6 +3,18 @@ package social
 
 import "time"
 
+// PostPayload contains the content and explicit mentions for a new root post.
+type PostPayload struct {
+	Body                string   `json:"body"`
+	MentionedAccountIDs []string `json:"mentioned_account_ids"`
+}
+
+// PostPage contains root posts and an optional cursor for the next page.
+type PostPage struct {
+	Items      []Post  `json:"items"`
+	NextCursor *string `json:"next_cursor"`
+}
+
 // Post represents a root post or reply, including deletion tombstones.
 type Post struct {
 	ID                  string     `json:"id"`

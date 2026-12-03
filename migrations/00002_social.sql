@@ -6,7 +6,7 @@ CREATE TABLE posts (
     parent_post_id UUID,
     body TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    edited_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at TIMESTAMPTZ,
     locked_at TIMESTAMPTZ,
 

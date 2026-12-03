@@ -43,7 +43,7 @@
         <mxCell id="post" value="POST" style="swimlane;html=1;startSize=36;horizontal=1;rounded=0;fillColor=#dae8fc;swimlaneFillColor=#ffffff;strokeColor=#6c8ebf;fontStyle=1;fontSize=16;align=center;collapsible=0;" vertex="1" parent="1">
           <mxGeometry x="480" y="540" width="330" height="290" as="geometry"/>
         </mxCell>
-        <mxCell id="post-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; root_post_id → POST.id (self for root)&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; author_id → ACCOUNT.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; parent_post_id → POST.id ?&lt;br&gt;body : text&lt;br&gt;created_at : timestamp&lt;br&gt;edited_at : timestamp ?&lt;br&gt;deleted_at : timestamp ?&lt;br&gt;locked_at : timestamp ? (root only)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="post">
+        <mxCell id="post-fields" value="&lt;b&gt;PK&lt;/b&gt; id : uuid&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; root_post_id → POST.id (self for root)&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; author_id → ACCOUNT.id&lt;br&gt;&lt;b&gt;FK&lt;/b&gt; parent_post_id → POST.id ?&lt;br&gt;body : text&lt;br&gt;created_at : timestamp&lt;br&gt;updated_at : timestamp&lt;br&gt;deleted_at : timestamp ?&lt;br&gt;locked_at : timestamp ? (root only)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=14;spacingTop=10;fontSize=14;fontStyle=0;whiteSpace=wrap;overflow=hidden;" vertex="1" parent="post">
           <mxGeometry y="36" width="330" height="254" as="geometry"/>
         </mxCell>
 

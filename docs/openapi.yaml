@@ -749,7 +749,7 @@ components:
           body,
           mentioned_account_ids,
           created_at,
-          edited_at,
+          updated_at,
           deleted_at,
           locked_at,
         ]
@@ -767,7 +767,10 @@ components:
           uniqueItems: true
           items: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
-        edited_at: { type: string, format: date-time, nullable: true }
+        updated_at:
+          type: string
+          format: date-time
+          description: Initialized on creation and refreshed by repository writes when the post changes.
         deleted_at: { type: string, format: date-time, nullable: true }
         locked_at:
           type: string

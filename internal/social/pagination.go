@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"time"
@@ -64,4 +65,18 @@ func encodePostCursor(post Post) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(data), nil
+}
+
+// buildPostPage trims the lookahead item and creates a cursor from the last returned post.
+func buildPostPage(posts []Post, limit int) (PostPage, error) {
+	page := PostPage{Items: posts}
+	if len(posts) > limit {
+		page.Items = posts[:limit]
+		next, err := encodePostCursor(page.Items[limit-1])
+		if err != nil {
+			return PostPage{}, fmt.Errorf("encode post cursor: %w", err)
+		}
+		page.NextCursor = &next
+	}
+	return page, nil
 }

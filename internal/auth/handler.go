@@ -34,7 +34,8 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid login request")
 		return
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "request must contain one JSON object")
 		return
 	}
@@ -126,7 +127,8 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid registration request")
 		return
 	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
 		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "request must contain one JSON object")
 		return
 	}

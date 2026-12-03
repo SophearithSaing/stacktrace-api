@@ -37,7 +37,7 @@ func TestModelJSONExcludesHashes(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var fields map[string]any
+			var fields map[string]json.RawMessage
 			if err := json.Unmarshal(data, &fields); err != nil {
 				t.Fatal(err)
 			}
@@ -45,7 +45,8 @@ func TestModelJSONExcludesHashes(t *testing.T) {
 				t.Errorf("JSON contains %s", tt.key)
 			}
 			for key, value := range fields {
-				if value == hash {
+				var text string
+				if err := json.Unmarshal(value, &text); err == nil && text == hash {
 					t.Errorf("JSON contains a credential hash in %s", key)
 				}
 			}

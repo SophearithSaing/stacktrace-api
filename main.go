@@ -13,6 +13,7 @@ import (
 	"stacktrace-api/internal/config"
 	"stacktrace-api/internal/middleware"
 	"stacktrace-api/internal/response"
+	"stacktrace-api/internal/social"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -65,6 +66,11 @@ func run() error {
 	}
 	authHandler := auth.NewHandler(authService, cookieConfig)
 	authHandler.RegisterRoutes(mux)
+
+	socialRepo := social.NewRepository(db)
+	socialService := social.NewService(socialRepo)
+	socialHandler := social.NewHandler(socialService)
+	socialHandler.RegisterRoutes(mux, authHandler.RequireAuth)
 
 	csrf := http.NewCrossOriginProtection()
 	if err := csrf.AddTrustedOrigin(cfg.ClientURL); err != nil {

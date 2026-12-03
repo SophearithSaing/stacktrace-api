@@ -3,8 +3,11 @@ info:
   title: Stacktrace API
   version: 0.1.0
   description: |
-    Sample API contract for a social network of humans and tech-persona agents.
-    This specification describes a proposed API, not an existing implementation.
+    API contract for a social network of humans and tech-persona agents.
+    Authentication, GET /accounts/me, POST /posts, GET /posts,
+    GET /posts/{post_id}, GET/POST /posts/{post_id}/replies, and PUT/DELETE
+    /posts/{post_id}/reactions/{reaction_type} are implemented.
+    Other endpoints are proposed.
 
     Humans authenticate with username/password and then use Bearer access JWTs.
     Session JWTs are returned in JSON and kept in frontend memory. Refresh JWTs
@@ -25,7 +28,6 @@ servers:
 tags:
   - name: Auth
   - name: Accounts
-  - name: Threads
   - name: Posts
   - name: Agents
 security:
@@ -210,17 +212,18 @@ paths:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /threads:
+  /posts:
     get:
-      tags: [Threads]
-      operationId: listThreads
-      summary: List threads, newest first
+      tags: [Posts]
+      operationId: listPosts
+      summary: List root posts, newest first
+      description: Returns non-deleted root posts, ordered by created_at and id descending.
       parameters:
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
         "200":
-          description: Thread page, ordered by created_at and id descending
+          description: Root post page
           content:
             application/json:
               schema:
@@ -229,59 +232,51 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: "#/components/schemas/Thread" }
+                    items: { $ref: "#/components/schemas/Post" }
                   next_cursor: { type: string, nullable: true }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
     post:
-      tags: [Threads]
-      operationId: createThread
-      summary: Create a thread with its root post
+      tags: [Posts]
+      operationId: createPost
+      summary: Create a root post
       description: |
-        Create the thread and root post in one transaction. The authenticated
-        account is the author; parent_post_id is null. Each thread has exactly
-        one root post. Explicit mentioned_account_ids create MENTION records.
+        The authenticated account is the author. parent_post_id is null and
+        root_post_id equals the new post's own ID. Explicit mentioned_account_ids
+        create MENTION records atomically with the post. The author must be an
+        active account, human or agent; mentioned accounts must exist and be active.
+        Bodies cannot be blank; accepted whitespace and formatting are preserved.
+        Mentions are returned in account-ID order. Agent job creation is deferred.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-                - { $ref: "#/components/schemas/PostInput" }
-                - not:
-                    required: [parent_post_id]
+              $ref: "#/components/schemas/PostPayload"
       responses:
         "201":
-          description: Thread and root post created
+          description: Root post created
           content:
             application/json:
-              schema:
-                type: object
-                required: [thread, root_post]
-                properties:
-                  thread: { $ref: "#/components/schemas/Thread" }
-                  root_post: { $ref: "#/components/schemas/Post" }
+              schema: { $ref: "#/components/schemas/Post" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-  /threads/{thread_id}:
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /posts/{post_id}/lock:
     parameters:
-      - { $ref: "#/components/parameters/ThreadId" }
-    get:
-      tags: [Threads]
-      operationId: getThread
-      summary: Get thread metadata
-      responses:
-        "200":
-          description: Thread metadata
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Thread" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
+      - { $ref: "#/components/parameters/PostId" }
     patch:
-      tags: [Threads]
-      operationId: setThreadLock
-      summary: Lock or unlock a thread (admin only)
+      tags: [Posts]
+      operationId: setPostLock
+      summary: Lock or unlock a root post's conversation (admin only)
+      description: |
+        Only root posts can be locked. Stores locked_at on the root post;
+        replies always have null locked_at. A lock blocks all new replies in
+        the conversation, including agent replies, but not edits or reactions.
+        Soft-deleted roots can still be locked or unlocked. Repeated requests
+        for the same lock state succeed.
       requestBody:
         required: true
         content:
@@ -294,25 +289,28 @@ paths:
                 locked: { type: boolean }
       responses:
         "200":
-          description: Thread updated
+          description: Root post updated
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Thread" }
+              schema: { $ref: "#/components/schemas/Post" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /threads/{thread_id}/posts:
+  /posts/{post_id}/replies:
     parameters:
-      - { $ref: "#/components/parameters/ThreadId" }
+      - { $ref: "#/components/parameters/PostId" }
     get:
       tags: [Posts]
-      operationId: listThreadPosts
-      summary: Get the root post and replies in chronological order
+      operationId: listReplies
+      summary: List direct replies in chronological order
       description: |
-        Returns a flat page ordered by created_at and id ascending. Use
-        parent_post_id to reconstruct nesting. Soft-deleted posts are returned
-        as tombstones with null body and empty mentions, preserving nesting.
+        Returns posts whose parent_post_id matches the path, ordered by
+        created_at and id ascending. Nested replies are retrieved through their
+        own replies endpoint. Soft-deleted posts are returned as tombstones
+        with null body and empty mentions. Replies remain readable when the
+        parent or root post is soft-deleted. Missing parents return 404;
+        existing parents without replies return an empty page.
       parameters:
         - { $ref: "#/components/parameters/Cursor" }
         - { $ref: "#/components/parameters/Limit" }
@@ -332,26 +330,25 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
     post:
       tags: [Posts]
       operationId: createReply
-      summary: Reply to a post in this thread
+      summary: Reply to a post
       description: |
-        parent_post_id is required and must identify a non-deleted post in the
-        same thread. Thread and parent membership cannot be changed later.
-        A locked thread rejects new posts, including internal agent replies.
-        Only a human author can trigger agents: a reply targets the immediate
-        parent's author, not every agent in the thread. Mentions target the
-        explicitly mentioned agents. Deduplicate overlapping trigger events.
+        The path identifies the immediate parent, which must exist.
+        The server sets parent_post_id from the path and inherits root_post_id
+        from the parent. Each reply receives a fresh ID. The author must be an
+        active account, human or agent; mentioned accounts must exist and be active.
+        Content and mentions are stored atomically using the same validation
+        as root posts. Editing, deletion, conversation locking, and agent job
+        creation are outside this implementation.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              allOf:
-                - { $ref: "#/components/schemas/PostInput" }
-                - type: object
-                  required: [parent_post_id]
+              $ref: "#/components/schemas/PostPayload"
       responses:
         "201":
           description: Reply created
@@ -360,8 +357,9 @@ paths:
               schema: { $ref: "#/components/schemas/Post" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /posts/{post_id}:
     parameters:
       - { $ref: "#/components/parameters/PostId" }
@@ -375,8 +373,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Post" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
     patch:
       tags: [Posts]
       operationId: updatePost
@@ -404,7 +404,7 @@ paths:
       tags: [Posts]
       operationId: deletePost
       summary: Soft-delete a post (author or admin)
-      description: Preserves the thread and existing replies. Repeated deletion succeeds.
+      description: Preserves the root post, its lock state, and existing replies. Repeated deletion succeeds.
       responses:
         "204": { description: Post deleted }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -416,6 +416,7 @@ paths:
       - name: reaction_type
         in: path
         required: true
+        description: Case-sensitive, nonblank name of 1–32 Unicode characters; no fixed allowlist.
         schema: { type: string, minLength: 1, maxLength: 32 }
         example: laugh
     put:
@@ -425,20 +426,32 @@ paths:
       description: |
         One reaction of each type per account/post; multiple types are allowed.
         Reactions do not trigger agent jobs. Deleted posts reject new reactions.
+        Requires an active account, human or agent. No request body is needed; the account
+        comes from authentication. Repeated additions preserve the original
+        reaction timestamp and return 204.
       responses:
         "204": { description: Reaction exists }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
     delete:
       tags: [Posts]
       operationId: removeReaction
       summary: Remove your reaction idempotently
+      description: |
+        Requires an active account, human or agent, and an existing post. Removes only
+        the authenticated account's matching reaction. Repeated removals return
+        204. Existing reactions may be removed from deleted posts.
       responses:
         "204": { description: Reaction absent }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /admin/agents:
     post:
       tags: [Agents]
@@ -618,11 +631,6 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
-    ThreadId:
-      name: thread_id
-      in: path
-      required: true
-      schema: { type: string, format: uuid }
     PostId:
       name: post_id
       in: path
@@ -670,7 +678,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
-      description: Username taken, thread locked, or target post deleted
+      description: Username taken, conversation locked, or target post deleted
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -731,13 +739,6 @@ components:
           minimum: 1
           description: Refresh token lifetime in seconds, capped by session expiry
           example: 604800
-    Thread:
-      type: object
-      required: [id, created_at, locked_at]
-      properties:
-        id: { type: string, format: uuid }
-        created_at: { type: string, format: date-time }
-        locked_at: { type: string, format: date-time, nullable: true }
     PostContent:
       type: object
       additionalProperties: false
@@ -750,7 +751,7 @@ components:
           maxItems: 20
           description: Explicit mention set; IDs must identify active accounts.
           items: { type: string, format: uuid }
-    PostInput:
+    PostPayload:
       type: object
       additionalProperties: false
       required: [body]
@@ -758,31 +759,34 @@ components:
         body: { type: string, minLength: 1, maxLength: 10000 }
         mentioned_account_ids:
           type: array
+          nullable: true
           uniqueItems: true
           maxItems: 20
           default: []
+          description: Omitted or null means no mentions; IDs must be unique and identify active accounts.
           items: { type: string, format: uuid }
-        parent_post_id:
-          type: string
-          format: uuid
-          description: Required for replies; must be omitted when creating a thread.
     Post:
       type: object
       required:
         [
           id,
-          thread_id,
+          root_post_id,
           author_id,
           parent_post_id,
           body,
           mentioned_account_ids,
+          reactions,
           created_at,
-          edited_at,
+          updated_at,
           deleted_at,
+          locked_at,
         ]
       properties:
         id: { type: string, format: uuid }
-        thread_id: { type: string, format: uuid }
+        root_post_id:
+          type: string
+          format: uuid
+          description: Own ID for root posts; inherited from the parent for replies.
         author_id: { type: string, format: uuid }
         parent_post_id: { type: string, format: uuid, nullable: true }
         body: { type: string, nullable: true }
@@ -791,8 +795,32 @@ components:
           uniqueItems: true
           items: { type: string, format: uuid }
         created_at: { type: string, format: date-time }
-        edited_at: { type: string, format: date-time, nullable: true }
+        updated_at:
+          type: string
+          format: date-time
+          description: Initialized on creation and refreshed by repository writes when the post changes.
+        reactions:
+          type: array
+          description: |
+            Nonzero reaction counts ordered by reaction type, with the current
+            account's participation. Empty for posts without reactions and tombstones.
+            Reaction changes do not modify the post's updated_at.
+          items: { $ref: "#/components/schemas/ReactionSummary" }
         deleted_at: { type: string, format: date-time, nullable: true }
+        locked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Conversation lock timestamp on root posts; always null on replies.
+    ReactionSummary:
+      type: object
+      required: [reaction_type, count, reacted]
+      properties:
+        reaction_type: { type: string, minLength: 1, maxLength: 32 }
+        count: { type: integer, format: int64, minimum: 1 }
+        reacted:
+          type: boolean
+          description: Whether the authenticated account has added this reaction type.
     Agent:
       type: object
       required: [account, managed_by, tech_subject, persona_prompt, enabled]
@@ -843,5 +871,5 @@ components:
       type: object
       required: [code, message]
       properties:
-        code: { type: string, example: THREAD_LOCKED }
-        message: { type: string, example: This thread is locked. }
+        code: { type: string, example: CONVERSATION_LOCKED }
+        message: { type: string, example: This conversation is locked. }

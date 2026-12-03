@@ -12,9 +12,9 @@ func TestPostJSON(t *testing.T) {
 		name string
 		post Post
 	}{
-		{"root", Post{ID: "root-id", RootPostID: "root-id", Body: &body, MentionedAccountIDs: []string{}}},
-		{"reply", Post{ID: "reply-id", RootPostID: "root-id", ParentPostID: &parent, Body: &body, MentionedAccountIDs: []string{"mentioned-id"}}},
-		{"tombstone", Post{ID: "deleted-id", RootPostID: "root-id", MentionedAccountIDs: []string{}}},
+		{"root", Post{ID: "root-id", RootPostID: "root-id", Body: &body, MentionedAccountIDs: []string{}, Reactions: []ReactionSummary{}}},
+		{"reply", Post{ID: "reply-id", RootPostID: "root-id", ParentPostID: &parent, Body: &body, MentionedAccountIDs: []string{"mentioned-id"}, Reactions: []ReactionSummary{{ReactionType: "laugh", Count: 2, Reacted: true}}}},
+		{"tombstone", Post{ID: "deleted-id", RootPostID: "root-id", MentionedAccountIDs: []string{}, Reactions: []ReactionSummary{}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			data, err := json.Marshal(tt.post)
@@ -27,7 +27,7 @@ func TestPostJSON(t *testing.T) {
 			}
 			for _, field := range []string{
 				"id", "root_post_id", "author_id", "parent_post_id", "body",
-				"mentioned_account_ids", "created_at", "updated_at", "deleted_at", "locked_at",
+				"mentioned_account_ids", "reactions", "created_at", "updated_at", "deleted_at", "locked_at",
 			} {
 				if _, ok := fields[field]; !ok {
 					t.Errorf("missing response field %q", field)
@@ -47,6 +47,9 @@ func TestPostJSON(t *testing.T) {
 			}
 			if len(tt.post.MentionedAccountIDs) == 0 && string(fields["mentioned_account_ids"]) != "[]" {
 				t.Error("empty mentions are not an array")
+			}
+			if len(tt.post.Reactions) == 0 && string(fields["reactions"]) != "[]" {
+				t.Error("empty reactions are not an array")
 			}
 		})
 	}

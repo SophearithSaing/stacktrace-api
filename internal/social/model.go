@@ -17,16 +17,24 @@ type PostPage struct {
 
 // Post represents a root post or reply, including deletion tombstones.
 type Post struct {
-	ID                  string     `json:"id"`
-	RootPostID          string     `json:"root_post_id"`
-	AuthorID            string     `json:"author_id"`
-	ParentPostID        *string    `json:"parent_post_id"`
-	Body                *string    `json:"body"`
-	MentionedAccountIDs []string   `json:"mentioned_account_ids"`
-	CreatedAt           time.Time  `json:"created_at"`
-	UpdatedAt           time.Time  `json:"updated_at"`
-	DeletedAt           *time.Time `json:"deleted_at"`
-	LockedAt            *time.Time `json:"locked_at"`
+	ID                  string            `json:"id"`
+	RootPostID          string            `json:"root_post_id"`
+	AuthorID            string            `json:"author_id"`
+	ParentPostID        *string           `json:"parent_post_id"`
+	Body                *string           `json:"body"`
+	MentionedAccountIDs []string          `json:"mentioned_account_ids"`
+	Reactions           []ReactionSummary `json:"reactions"`
+	CreatedAt           time.Time         `json:"created_at"`
+	UpdatedAt           time.Time         `json:"updated_at"`
+	DeletedAt           *time.Time        `json:"deleted_at"`
+	LockedAt            *time.Time        `json:"locked_at"`
+}
+
+// ReactionSummary contains a reaction count and the current account's participation.
+type ReactionSummary struct {
+	ReactionType string `json:"reaction_type"`
+	Count        int64  `json:"count"`
+	Reacted      bool   `json:"reacted"`
 }
 
 // Mention identifies an account explicitly tagged in a post.

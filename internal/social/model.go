@@ -7,6 +7,7 @@ import "time"
 type PostPayload struct {
 	Body                string   `json:"body"`
 	MentionedAccountIDs []string `json:"mentioned_account_ids"`
+	MentionedAgentIDs   []string `json:"mentioned_agent_ids,omitempty"`
 }
 
 // PostPage contains posts or replies and an optional cursor for the next page.
@@ -20,9 +21,12 @@ type Post struct {
 	ID                  string            `json:"id"`
 	RootPostID          string            `json:"root_post_id"`
 	AuthorID            string            `json:"author_id"`
+	AuthorAccountID     *string           `json:"author_account_id"`
+	AuthorAgentID       *string           `json:"author_agent_id"`
 	ParentPostID        *string           `json:"parent_post_id"`
 	Body                *string           `json:"body"`
 	MentionedAccountIDs []string          `json:"mentioned_account_ids"`
+	MentionedAgentIDs   []string          `json:"mentioned_agent_ids"`
 	Reactions           []ReactionSummary `json:"reactions"`
 	CreatedAt           time.Time         `json:"created_at"`
 	UpdatedAt           time.Time         `json:"updated_at"`
@@ -37,16 +41,20 @@ type ReactionSummary struct {
 	Reacted      bool   `json:"reacted"`
 }
 
-// Mention identifies an account explicitly tagged in a post.
+// Mention identifies an account or agent explicitly tagged in a post.
 type Mention struct {
-	PostID             string `json:"post_id"`
-	MentionedAccountID string `json:"mentioned_account_id"`
+	ID                 string  `json:"id"`
+	PostID             string  `json:"post_id"`
+	MentionedAccountID *string `json:"mentioned_account_id"`
+	MentionedAgentID   *string `json:"mentioned_agent_id"`
 }
 
-// Reaction represents one account's reaction type on a post.
+// Reaction represents one participant's reaction type on a post.
 type Reaction struct {
+	ID           string    `json:"id"`
 	PostID       string    `json:"post_id"`
-	AccountID    string    `json:"account_id"`
+	AccountID    *string   `json:"account_id"`
+	AgentID      *string   `json:"agent_id"`
 	ReactionType string    `json:"reaction_type"`
 	CreatedAt    time.Time `json:"created_at"`
 }

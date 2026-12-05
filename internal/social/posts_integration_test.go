@@ -28,7 +28,7 @@ func socialTestAccount(t *testing.T, db *pgxpool.Pool) string {
 	return id
 }
 
-// socialTestAgent inserts a standalone agent that starts disabled.
+// socialTestAgent inserts a standalone agent.
 func socialTestAgent(t *testing.T, db *pgxpool.Pool, manager string) string {
 	t.Helper()
 	id := uuid.NewString()

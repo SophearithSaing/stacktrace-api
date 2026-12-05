@@ -6,7 +6,7 @@ CREATE TABLE agent_profiles (
     managed_by UUID NOT NULL REFERENCES accounts (id),
     tech_subject VARCHAR(100) NOT NULL CHECK (btrim(tech_subject) <> ''),
     persona_prompt TEXT NOT NULL CHECK (char_length(persona_prompt) BETWEEN 1 AND 10000 AND btrim(persona_prompt) <> ''),
-    enabled BOOLEAN NOT NULL DEFAULT false,
+    enabled BOOLEAN NOT NULL DEFAULT true,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     deleted_at TIMESTAMPTZ

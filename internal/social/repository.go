@@ -14,11 +14,14 @@ import (
 // ErrPostNotFound indicates that the requested post does not exist.
 var ErrPostNotFound = errors.New("post not found")
 
-// ErrInvalidMentions indicates that a mentioned account is missing or deleted.
-var ErrInvalidMentions = errors.New("mentioned accounts must exist and be active")
+// ErrInvalidMentions indicates that a mentioned account or agent is missing or deleted.
+var ErrInvalidMentions = errors.New("mentioned accounts and agents must exist and be active")
 
 // ErrAccountUnavailable indicates that a write requires an active account.
 var ErrAccountUnavailable = errors.New("an active account is required")
+
+// ErrAgentUnavailable indicates that a write requires an enabled agent.
+var ErrAgentUnavailable = errors.New("an enabled agent is required")
 
 // ErrPostDeleted indicates that a deleted post cannot receive new reactions.
 var ErrPostDeleted = errors.New("deleted posts cannot receive reactions")
@@ -34,7 +37,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 }
 
 // createRootPost inserts the post and its validated mention set in one transaction.
-func (r *Repository) createRootPost(ctx context.Context, authorID, body string, mentions []string) (Post, error) {
+func (r *Repository) createRootPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Post{}, fmt.Errorf("begin post creation: %w", err)
@@ -43,7 +46,8 @@ func (r *Repository) createRootPost(ctx context.Context, authorID, body string, 
 
 	id := uuid.NewString()
 	post, err := insertPost(ctx, tx, Post{
-		ID: id, RootPostID: id, AuthorID: authorID, Body: &body, MentionedAccountIDs: mentions,
+		ID: id, RootPostID: id, AuthorAccountID: &authorID, Body: &payload.Body,
+		MentionedAccountIDs: payload.MentionedAccountIDs, MentionedAgentIDs: payload.MentionedAgentIDs,
 	})
 	if err != nil {
 		return Post{}, err
@@ -55,7 +59,7 @@ func (r *Repository) createRootPost(ctx context.Context, authorID, body string, 
 }
 
 // createReply inherits the existing parent's root and atomically stores the reply and mentions.
-func (r *Repository) createReply(ctx context.Context, authorID, parentID, body string, mentions []string) (Post, error) {
+func (r *Repository) createReply(ctx context.Context, authorID, parentID string, payload PostPayload) (Post, error) {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return Post{}, fmt.Errorf("begin reply creation: %w", err)
@@ -71,8 +75,8 @@ func (r *Repository) createReply(ctx context.Context, authorID, parentID, body s
 		return Post{}, fmt.Errorf("find reply parent: %w", err)
 	}
 	post, err := insertPost(ctx, tx, Post{
-		ID: uuid.NewString(), RootPostID: rootID, AuthorID: authorID, ParentPostID: &parentID,
-		Body: &body, MentionedAccountIDs: mentions,
+		ID: uuid.NewString(), RootPostID: rootID, AuthorAccountID: &authorID, ParentPostID: &parentID,
+		Body: &payload.Body, MentionedAccountIDs: payload.MentionedAccountIDs, MentionedAgentIDs: payload.MentionedAgentIDs,
 	})
 	if err != nil {
 		return Post{}, err
@@ -85,59 +89,103 @@ func (r *Repository) createReply(ctx context.Context, authorID, parentID, body s
 
 // insertPost validates participants and stores a server-defined post within the supplied transaction.
 func insertPost(ctx context.Context, tx pgx.Tx, post Post) (Post, error) {
-	if err := requireActiveAccount(ctx, tx, post.AuthorID); err != nil {
+	if err := requirePostAuthor(ctx, tx, post); err != nil {
 		return Post{}, err
 	}
-	if len(post.MentionedAccountIDs) > 0 {
-		rows, err := tx.Query(ctx, `
-			SELECT id FROM accounts
-			WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
-			ORDER BY id FOR SHARE`, post.MentionedAccountIDs)
-		if err != nil {
-			return Post{}, fmt.Errorf("validate post mentions: %w", err)
-		}
-		count := 0
-		for rows.Next() {
-			count++
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return Post{}, fmt.Errorf("read mentioned accounts: %w", err)
-		}
-		if count != len(post.MentionedAccountIDs) {
-			return Post{}, ErrInvalidMentions
-		}
+	if err := requireMentionTargets(ctx, tx, post.MentionedAccountIDs, `
+		SELECT id FROM accounts WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY id FOR SHARE`); err != nil {
+		return Post{}, err
+	}
+	if err := requireMentionTargets(ctx, tx, post.MentionedAgentIDs, `
+		SELECT id FROM agent_profiles WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL ORDER BY id FOR SHARE`); err != nil {
+		return Post{}, err
 	}
 
 	row := tx.QueryRow(ctx, `
-		INSERT INTO posts (id, root_post_id, author_id, parent_post_id, body)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, root_post_id, author_id, parent_post_id, body,
-			ARRAY[]::text[], created_at, updated_at, deleted_at, locked_at, '[]'::jsonb`,
-		post.ID, post.RootPostID, post.AuthorID, post.ParentPostID, post.Body)
+		INSERT INTO posts (id, root_post_id, author_id, author_agent_id, parent_post_id, body)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING id, root_post_id, COALESCE(author_id, author_agent_id),
+			author_id, author_agent_id, parent_post_id, body,
+			ARRAY[]::text[], ARRAY[]::text[], created_at, updated_at, deleted_at, locked_at, '[]'::jsonb`,
+		post.ID, post.RootPostID, post.AuthorAccountID, post.AuthorAgentID, post.ParentPostID, post.Body)
 	created, err := scanPost(row)
 	if err != nil {
 		return Post{}, fmt.Errorf("create post: %w", err)
 	}
-	for _, accountID := range post.MentionedAccountIDs {
+	if len(post.MentionedAccountIDs)+len(post.MentionedAgentIDs) > 0 {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO mentions (post_id, mentioned_account_id) VALUES ($1, $2)`,
-			post.ID, accountID); err != nil {
-			return Post{}, fmt.Errorf("create post mention: %w", err)
+			INSERT INTO mentions (post_id, mentioned_account_id, mentioned_agent_id)
+			SELECT $1::uuid, account_id, NULL::uuid FROM unnest($2::uuid[]) AS account_id
+			UNION ALL
+			SELECT $1::uuid, NULL::uuid, agent_id FROM unnest($3::uuid[]) AS agent_id`,
+			post.ID, post.MentionedAccountIDs, post.MentionedAgentIDs); err != nil {
+			return Post{}, fmt.Errorf("create post mentions: %w", err)
 		}
 	}
 	created.MentionedAccountIDs = append([]string{}, post.MentionedAccountIDs...)
+	created.MentionedAgentIDs = append([]string{}, post.MentionedAgentIDs...)
 	return created, nil
 }
 
+// requirePostAuthor checks that exactly one eligible author is set and locks that author for the write.
+func requirePostAuthor(ctx context.Context, tx pgx.Tx, post Post) error {
+	switch {
+	case post.AuthorAccountID != nil && post.AuthorAgentID == nil:
+		return requireActiveAccount(ctx, tx, *post.AuthorAccountID)
+	case post.AuthorAgentID != nil && post.AuthorAccountID == nil:
+		var id string
+		err := tx.QueryRow(ctx, `
+			SELECT id FROM agent_profiles
+			WHERE id = $1 AND enabled AND deleted_at IS NULL
+			FOR SHARE`, *post.AuthorAgentID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAgentUnavailable
+		}
+		if err != nil {
+			return fmt.Errorf("find enabled agent: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: exactly one author is required", ErrInvalidPost)
+	}
+}
+
+// requireMentionTargets locks all mentioned participants against deletion during a write.
+func requireMentionTargets(ctx context.Context, tx pgx.Tx, ids []string, query string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, query, ids)
+	if err != nil {
+		return fmt.Errorf("validate post mentions: %w", err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read mentioned participants: %w", err)
+	}
+	if count != len(ids) {
+		return ErrInvalidMentions
+	}
+	return nil
+}
+
 const selectPost = `
-	SELECT p.id, p.root_post_id, p.author_id, p.parent_post_id,
+	SELECT p.id, p.root_post_id, COALESCE(p.author_id, p.author_agent_id),
+	       p.author_id, p.author_agent_id, p.parent_post_id,
 	       CASE WHEN p.deleted_at IS NULL THEN p.body ELSE NULL END,
 	       ARRAY(
 	           SELECT m.mentioned_account_id::text FROM mentions m
-	           WHERE m.post_id = p.id AND p.deleted_at IS NULL
+	           WHERE m.post_id = p.id AND m.mentioned_account_id IS NOT NULL AND p.deleted_at IS NULL
 	           ORDER BY m.mentioned_account_id
+	       ),
+	       ARRAY(
+	           SELECT m.mentioned_agent_id::text FROM mentions m
+	           WHERE m.post_id = p.id AND m.mentioned_agent_id IS NOT NULL AND p.deleted_at IS NULL
+	           ORDER BY m.mentioned_agent_id
 	       ),
 	       p.created_at, p.updated_at, p.deleted_at, p.locked_at,
 	       COALESCE((
@@ -148,7 +196,7 @@ const selectPost = `
 	           ) ORDER BY summary.reaction_type)
 	           FROM (
 	               SELECT r.reaction_type, count(*) AS count,
-	                      bool_or(r.account_id = $1::uuid) AS reacted
+	                      COALESCE(bool_or(r.account_id = $1::uuid), false) AS reacted
 	               FROM reactions r
 	               WHERE r.post_id = p.id AND p.deleted_at IS NULL
 	               GROUP BY r.reaction_type
@@ -236,7 +284,7 @@ func (r *Repository) listReplies(ctx context.Context, viewerID, parentID string,
 	return posts, nil
 }
 
-// requireActiveAccount holds an active human or agent account against deletion during a write.
+// requireActiveAccount holds an active account against deletion during a write.
 func requireActiveAccount(ctx context.Context, tx pgx.Tx, accountID string) error {
 	var id string
 	err := tx.QueryRow(ctx, `
@@ -275,7 +323,8 @@ func (r *Repository) addReaction(ctx context.Context, accountID, postID, reactio
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO reactions (post_id, account_id, reaction_type) VALUES ($1, $2, $3)
-		ON CONFLICT (post_id, account_id, reaction_type) DO NOTHING`, postID, accountID, reactionType); err != nil {
+		ON CONFLICT (post_id, account_id, reaction_type) WHERE account_id IS NOT NULL DO NOTHING`,
+		postID, accountID, reactionType); err != nil {
 		return fmt.Errorf("add reaction: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -317,8 +366,8 @@ func (r *Repository) removeReaction(ctx context.Context, accountID, postID, reac
 func scanPost(row pgx.Row) (Post, error) {
 	var post Post
 	err := row.Scan(
-		&post.ID, &post.RootPostID, &post.AuthorID, &post.ParentPostID, &post.Body,
-		&post.MentionedAccountIDs, &post.CreatedAt, &post.UpdatedAt, &post.DeletedAt, &post.LockedAt,
+		&post.ID, &post.RootPostID, &post.AuthorID, &post.AuthorAccountID, &post.AuthorAgentID, &post.ParentPostID, &post.Body,
+		&post.MentionedAccountIDs, &post.MentionedAgentIDs, &post.CreatedAt, &post.UpdatedAt, &post.DeletedAt, &post.LockedAt,
 		&post.Reactions,
 	)
 	return post, err

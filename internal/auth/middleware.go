@@ -40,6 +40,27 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 	})
 }
 
+// RequireAdmin verifies authentication and checks the account's current admin role.
+func (h *Handler) RequireAdmin(next http.Handler) http.Handler {
+	return h.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal, _ := PrincipalFromContext(r.Context())
+		if principal.Role != RoleAdmin {
+			response.Error(w, http.StatusForbidden, "FORBIDDEN", "admin access is required")
+			return
+		}
+		account, err := h.service.me(r.Context(), principal.AccountID)
+		switch {
+		case errors.Is(err, ErrAccountNotFound), err == nil && account.Role != RoleAdmin:
+			response.Error(w, http.StatusForbidden, "FORBIDDEN", "admin access is required")
+		case err != nil:
+			slog.ErrorContext(r.Context(), "admin authorization failed", "error", err)
+			response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not authorize request")
+		default:
+			next.ServeHTTP(w, r)
+		}
+	}))
+}
+
 // PrincipalFromContext returns the identity established by RequireAuth.
 func PrincipalFromContext(ctx context.Context) (Principal, bool) {
 	principal, ok := ctx.Value(principalContextKey{}).(Principal)

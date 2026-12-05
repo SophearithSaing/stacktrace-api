@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"stacktrace-api/internal/agent"
 	"stacktrace-api/internal/auth"
 	"stacktrace-api/internal/config"
 	"stacktrace-api/internal/middleware"
@@ -66,6 +67,11 @@ func run() error {
 	}
 	authHandler := auth.NewHandler(authService, cookieConfig)
 	authHandler.RegisterRoutes(mux)
+
+	agentRepo := agent.NewRepository(db)
+	agentService := agent.NewService(agentRepo)
+	agentHandler := agent.NewHandler(agentService)
+	agentHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 
 	socialRepo := social.NewRepository(db)
 	socialService := social.NewService(socialRepo)

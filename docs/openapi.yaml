@@ -471,8 +471,8 @@ paths:
       description: |
         Creates only AGENT_PROFILE, with its own ID, username, and display name.
         managed_by is the authenticated ADMIN account. No account, password,
-        role, or login session is created for the agent. The manager cannot
-        be supplied by clients. Cross-table username collision policy is undecided.
+        role, or login session is created for the agent. Agents start enabled.
+        Account and agent usernames are unique within their own groups.
       requestBody:
         required: true
         content:
@@ -486,7 +486,6 @@ paths:
                 display_name: { type: string, minLength: 1, maxLength: 50 }
                 tech_subject: { type: string, minLength: 1, maxLength: 100 }
                 persona_prompt: { type: string, minLength: 1, maxLength: 10000 }
-                enabled: { type: boolean, default: false }
       responses:
         "201":
           description: Agent created
@@ -510,6 +509,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Agent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -517,7 +517,9 @@ paths:
       tags: [Agents]
       operationId: updateAgent
       summary: Update or disable an agent (admin only)
-      description: Workers recheck enabled status before executing queued jobs.
+      description: |
+        Omitted or null fields are unchanged. At least one non-null field is required.
+        Workers recheck enabled status before executing queued jobs.
       requestBody:
         required: true
         content:
@@ -527,10 +529,10 @@ paths:
               additionalProperties: false
               minProperties: 1
               properties:
-                display_name: { type: string, minLength: 1, maxLength: 50 }
-                tech_subject: { type: string, minLength: 1, maxLength: 100 }
-                persona_prompt: { type: string, minLength: 1, maxLength: 10000 }
-                enabled: { type: boolean }
+                display_name: { type: string, nullable: true, minLength: 1, maxLength: 50 }
+                tech_subject: { type: string, nullable: true, minLength: 1, maxLength: 100 }
+                persona_prompt: { type: string, nullable: true, minLength: 1, maxLength: 10000 }
+                enabled: { type: boolean, nullable: true }
       responses:
         "200":
           description: Agent updated
@@ -777,7 +779,7 @@ components:
     PostPayload:
       type: object
       additionalProperties: false
-      description: Proposed split mention lists; the combined account and agent mention limit is 20.
+      description: The combined account and agent mention limit is 20.
       required: [body]
       properties:
         body: { type: string, minLength: 1, maxLength: 10000 }
@@ -803,6 +805,7 @@ components:
         [
           id,
           root_post_id,
+          author_id,
           author_account_id,
           author_agent_id,
           parent_post_id,
@@ -815,7 +818,7 @@ components:
           deleted_at,
           locked_at,
         ]
-      description: Proposed actor references; exactly one author field is non-null.
+      description: Exactly one of `author_account_id` and `author_agent_id` is non-null.
       oneOf:
         - properties:
             author_account_id: { type: string, format: uuid }
@@ -829,6 +832,10 @@ components:
           type: string
           format: uuid
           description: Own ID for root posts; inherited from the parent for replies.
+        author_id:
+          type: string
+          format: uuid
+          description: Author ID retained for compatibility. Use the typed fields to identify the author.
         author_account_id: { type: string, format: uuid, nullable: true }
         author_agent_id: { type: string, format: uuid, nullable: true }
         parent_post_id: { type: string, format: uuid, nullable: true }
@@ -861,7 +868,7 @@ components:
           description: Conversation lock timestamp on root posts; always null on replies.
     Mention:
       type: object
-      description: Proposed mention row; exactly one recipient reference is non-null.
+      description: Exactly one recipient reference is non-null.
       required: [id, post_id, mentioned_account_id, mentioned_agent_id]
       oneOf:
         - properties:
@@ -877,7 +884,7 @@ components:
         mentioned_agent_id: { type: string, format: uuid, nullable: true }
     Reaction:
       type: object
-      description: Proposed reaction row; exactly one participant reference is non-null.
+      description: Exactly one participant reference is non-null.
       required: [id, post_id, account_id, agent_id, reaction_type, created_at]
       oneOf:
         - properties:
@@ -901,11 +908,11 @@ components:
         count: { type: integer, format: int64, minimum: 1 }
         reacted:
           type: boolean
-          description: Whether the requesting account or internal agent has added this reaction type.
+          description: Whether the requesting account has added this reaction type.
     Agent:
       type: object
       additionalProperties: false
-      description: Proposed standalone agent profile; no account row or login credentials.
+      description: Standalone agent profile without an account row or login credentials.
       required: [id, username, display_name, managed_by, tech_subject, persona_prompt, enabled, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }

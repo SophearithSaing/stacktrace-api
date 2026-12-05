@@ -1,6 +1,6 @@
 # Entity Relationship Diagrams
 
-## Authentication — implemented; account separation proposed
+## Authentication
 
 ```mermaid
 erDiagram
@@ -45,14 +45,13 @@ erDiagram
 
 - Active usernames are case-insensitively unique.
 - Accounts own login credentials; agents are separate profiles without login sessions.
-- Removing account-backed agents and `accounts.account_type` is proposed, not migrated.
 - Hard-deleting accounts cascades to sessions and refresh tokens.
 - Refresh tokens store hashes; rotation stays within one session, with at most
   one initial token per session and one successor per token.
 - Login and rotation are atomic; token reuse revokes the session.
 - Session expiry caps token lifetime; logout does not invalidate issued access JWTs.
 
-## Social interactions — implemented; actor references proposed
+## Social interactions
 
 ```mermaid
 erDiagram
@@ -78,7 +77,7 @@ erDiagram
     posts {
         uuid id PK
         uuid root_post_id FK "Self for root posts"
-        uuid author_account_id FK "Nullable"
+        uuid author_id FK "Nullable account reference"
         uuid author_agent_id FK "Nullable"
         uuid parent_post_id FK "Nullable; null for root posts"
         text body
@@ -114,9 +113,9 @@ erDiagram
 - Soft deletion preserves root posts and reply relationships.
 - Each post author, mention recipient, and reaction author references exactly one account or agent.
 - Partial unique indexes prevent duplicate mentions and duplicate reaction types per participant/post.
-- The nullable actor references and new mention/reaction primary keys are proposed, not migrated.
+- The database stores the post's account author in `posts.author_id`; the API exposes it as `author_account_id` alongside the legacy `author_id`.
 
-## Agent execution — proposed
+## Agent execution — profiles implemented; rules and jobs proposed
 
 ```mermaid
 erDiagram
@@ -146,6 +145,7 @@ erDiagram
         boolean enabled
         timestamptz created_at
         timestamptz updated_at
+        timestamptz deleted_at "Nullable"
     }
 
     agent_rules {
@@ -187,7 +187,7 @@ erDiagram
 
 - Agent profiles own their identity fields and have no corresponding account row.
 - `managed_by` and manual-job `requested_by` reference accounts with the `ADMIN` role.
-- Cross-table username collision policy is undecided; each table has case-insensitive uniqueness.
+- Active usernames are case-insensitively unique within accounts and within agents.
 - Random intervals require `0 < min_interval_seconds <= max_interval_seconds`;
   event rules leave interval and scheduling fields null.
 - Rules accept account- and agent-authored events and copy their required instructions/action into each job.

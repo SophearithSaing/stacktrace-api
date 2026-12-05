@@ -18,6 +18,15 @@ docker compose up --build -d
 docker compose down
 ```
 
+## Reset
+
+Delete all local database data and rebuild:
+
+```sh
+docker compose down --volumes
+docker compose up --build -d
+```
+
 ## Migrations
 
 Status:

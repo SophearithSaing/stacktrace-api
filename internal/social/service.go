@@ -29,11 +29,11 @@ func NewService(repo *Repository) *Service {
 
 // createPost validates content without changing its formatting.
 func (s *Service) createPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
-	mentions, err := validatePostPayload(payload)
+	payload, err := validatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createRootPost(ctx, authorID, payload.Body, mentions)
+	return s.repo.createRootPost(ctx, authorID, payload)
 }
 
 // createReply validates the parent identifier and content before storing a reply.
@@ -42,28 +42,39 @@ func (s *Service) createReply(ctx context.Context, authorID, rawParentID string,
 	if err != nil {
 		return Post{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
 	}
-	mentions, err := validatePostPayload(payload)
+	payload, err = validatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createReply(ctx, authorID, parentID.String(), payload.Body, mentions)
+	return s.repo.createReply(ctx, authorID, parentID.String(), payload)
 }
 
-// validatePostPayload validates content and returns a canonical, sorted mention set.
-func validatePostPayload(payload PostPayload) ([]string, error) {
+// validatePostPayload validates content and sorts both mention sets.
+func validatePostPayload(payload PostPayload) (PostPayload, error) {
 	if !utf8.ValidString(payload.Body) || strings.ContainsRune(payload.Body, '\x00') ||
 		strings.TrimSpace(payload.Body) == "" || utf8.RuneCountInString(payload.Body) > 10000 {
-		return nil, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
+		return PostPayload{}, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
 	}
-	if len(payload.MentionedAccountIDs) > 20 {
-		return nil, fmt.Errorf("%w: at most 20 mentioned accounts are allowed", ErrInvalidPost)
+	if len(payload.MentionedAccountIDs)+len(payload.MentionedAgentIDs) > 20 {
+		return PostPayload{}, fmt.Errorf("%w: at most 20 mentions are allowed", ErrInvalidPost)
 	}
-	mentions := make([]string, 0, len(payload.MentionedAccountIDs))
-	seen := make(map[uuid.UUID]bool, len(payload.MentionedAccountIDs))
-	for _, raw := range payload.MentionedAccountIDs {
+	var err error
+	payload.MentionedAccountIDs, err = normalizeMentions(payload.MentionedAccountIDs, "account")
+	if err != nil {
+		return PostPayload{}, err
+	}
+	payload.MentionedAgentIDs, err = normalizeMentions(payload.MentionedAgentIDs, "agent")
+	return payload, err
+}
+
+// normalizeMentions returns sorted, canonical UUIDs with no duplicates.
+func normalizeMentions(ids []string, kind string) ([]string, error) {
+	mentions := make([]string, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, raw := range ids {
 		id, err := uuid.Parse(raw)
 		if err != nil || seen[id] {
-			return nil, fmt.Errorf("%w: mentioned account IDs must be valid and unique", ErrInvalidPost)
+			return nil, fmt.Errorf("%w: mentioned %s IDs must be valid and unique", ErrInvalidPost, kind)
 		}
 		seen[id] = true
 		mentions = append(mentions, id.String())

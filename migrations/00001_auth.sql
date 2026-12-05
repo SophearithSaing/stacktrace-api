@@ -3,8 +3,7 @@ CREATE TABLE accounts (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     username VARCHAR(32) NOT NULL,
     display_name VARCHAR(100) NOT NULL,
-    password_hash TEXT,
-    account_type TEXT NOT NULL DEFAULT 'HUMAN',
+    password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'USER',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -14,14 +13,9 @@ CREATE TABLE accounts (
         CHECK (username ~ '^[a-zA-Z0-9_]{3,32}$'),
     CONSTRAINT accounts_display_name_check
         CHECK (btrim(display_name) <> ''),
-    CONSTRAINT accounts_type_check
-        CHECK (account_type IN ('HUMAN', 'AGENT')),
     CONSTRAINT accounts_role_check
         CHECK (role IN ('USER', 'ADMIN')),
-    CONSTRAINT accounts_credentials_check CHECK (
-        (account_type = 'HUMAN' AND password_hash IS NOT NULL AND btrim(password_hash) <> '')
-        OR (account_type = 'AGENT' AND password_hash IS NULL AND role = 'USER')
-    )
+    CONSTRAINT accounts_credentials_check CHECK (btrim(password_hash) <> '')
 );
 
 CREATE UNIQUE INDEX accounts_username_unique

@@ -79,7 +79,7 @@ func TestRequireAuthIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if current.ID != account.ID || current.Username != "alice" || current.DisplayName != "Alice" ||
-		current.AccountType != AccountTypeHuman || current.Role != RoleUser ||
+		current.Role != RoleUser ||
 		strings.Contains(profile.Body.String(), "password") {
 		t.Error("/me returned the wrong profile or exposed credentials")
 	}

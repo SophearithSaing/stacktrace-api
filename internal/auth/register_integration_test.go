@@ -40,11 +40,14 @@ func TestRegisterIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if account.ID == "" || account.Username != "alice" || account.DisplayName != "Alice" ||
-		account.AccountType != AccountTypeHuman || account.Role != RoleUser {
+		account.Role != RoleUser {
 		t.Fatal("unexpected created account")
 	}
 	if strings.Contains(rec.Body.String(), "password") {
 		t.Error("response contains password data")
+	}
+	if strings.Contains(rec.Body.String(), `"account_type"`) {
+		t.Error("response contains account_type")
 	}
 	var hash string
 	if err := db.QueryRow(t.Context(), "SELECT password_hash FROM accounts WHERE id = $1", account.ID).Scan(&hash); err != nil {

@@ -75,10 +75,7 @@ func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ip
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	if account.PasswordHash == nil {
-		return TokenResponse{}, ErrInvalidCredentials
-	}
-	matches, err := verifyPassword(payload.Password, *account.PasswordHash)
+	matches, err := verifyPassword(payload.Password, account.PasswordHash)
 	if err != nil {
 		return TokenResponse{}, fmt.Errorf("verify password: %w", err)
 	}

@@ -15,7 +15,7 @@ func TestModelJSONExcludesHashes(t *testing.T) {
 	}{
 		{
 			name:  "account",
-			model: Account{ID: "account-id", PasswordHash: &hash},
+			model: Account{ID: "account-id", PasswordHash: hash},
 			key:   "password_hash",
 		},
 		{

@@ -171,22 +171,23 @@ func TestSocialSchemaIntegration(t *testing.T) {
 	})
 
 	t.Run("rollback and reapply", func(t *testing.T) {
-		up, down := migrationSQL(t, "00002_social.sql")
+		up, down := migrationSQL(t, "00003_social.sql")
 		if _, err := db.Exec(ctx, down); err != nil {
 			t.Fatal(err)
 		}
-		var removed, authPreserved bool
+		var removed, dependenciesPreserved bool
 		if err := db.QueryRow(ctx, `
 			SELECT to_regclass('posts') IS NULL
 			       AND to_regclass('mentions') IS NULL
 			       AND to_regclass('reactions') IS NULL,
 			       to_regclass('accounts') IS NOT NULL
 			       AND to_regclass('auth_sessions') IS NOT NULL
-			       AND to_regclass('refresh_tokens') IS NOT NULL`).Scan(&removed, &authPreserved); err != nil {
+			       AND to_regclass('refresh_tokens') IS NOT NULL
+			       AND to_regclass('agent_profiles') IS NOT NULL`).Scan(&removed, &dependenciesPreserved); err != nil {
 			t.Fatal(err)
 		}
-		if !removed || !authPreserved {
-			t.Fatal("social rollback did not preserve the auth schema or remove social objects")
+		if !removed || !dependenciesPreserved {
+			t.Fatal("social rollback did not preserve the auth and agent tables or remove social objects")
 		}
 		if _, err := db.Exec(ctx, up); err != nil {
 			t.Fatal(err)
@@ -284,7 +285,7 @@ func testDatabase(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	for _, name := range []string{"00001_auth.sql", "00002_social.sql"} {
+	for _, name := range []string{"00001_auth.sql", "00002_agent_profiles.sql", "00003_social.sql"} {
 		up, _ := migrationSQL(t, name)
 		if _, err := db.Exec(ctx, up); err != nil {
 			t.Fatalf("apply %s: %v", name, err)

@@ -15,9 +15,9 @@ import (
 // TestReactionsIntegration checks idempotency, ownership, and viewer-aware summaries on posts and replies.
 func TestReactionsIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	other := socialTestAccount(t, db, "HUMAN")
-	viewer := socialTestAccount(t, db, "HUMAN")
+	author := socialTestAccount(t, db)
+	other := socialTestAccount(t, db)
+	viewer := socialTestAccount(t, db)
 	service := NewService(NewRepository(db))
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
@@ -190,12 +190,12 @@ func TestReactionsIntegration(t *testing.T) {
 	})
 
 	t.Run("unavailable accounts", func(t *testing.T) {
-		deleted := socialTestAccount(t, db, "HUMAN")
-		deletedAgent := socialTestAccount(t, db, "AGENT")
-		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = ANY($1::uuid[])", []string{deleted, deletedAgent}); err != nil {
+		deleted := socialTestAccount(t, db)
+		agent := socialTestAgent(t, db, author)
+		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 			t.Fatal(err)
 		}
-		for _, accountID := range []string{deleted, deletedAgent, uuid.NewString()} {
+		for _, accountID := range []string{deleted, agent, uuid.NewString()} {
 			for _, method := range []string{http.MethodPut, http.MethodDelete} {
 				rec := postRequest(mux, method, "/api/v1/posts/"+root.ID+"/reactions/like", postTestToken(t, accountID), "")
 				result := decodePostResponse[map[string]string](t, rec, http.StatusForbidden)
@@ -240,7 +240,7 @@ func TestReactionsIntegration(t *testing.T) {
 // TestReactionConcurrentIdempotencyIntegration checks simultaneous duplicate additions and removals.
 func TestReactionConcurrentIdempotencyIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
+	author := socialTestAccount(t, db)
 	service := NewService(NewRepository(db))
 	post, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {

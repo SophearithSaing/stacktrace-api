@@ -32,11 +32,17 @@ func postTestMux(db *pgxpool.Pool) *http.ServeMux {
 // postTestToken signs a session JWT for the supplied test account.
 func postTestToken(t *testing.T, accountID string) string {
 	t.Helper()
+	return testTokenWithRole(t, accountID, auth.RoleUser)
+}
+
+// testTokenWithRole signs a session JWT with the supplied role.
+func testTokenWithRole(t *testing.T, accountID string, role auth.Role) string {
+	t.Helper()
 	now := time.Now()
 	raw, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"sub": accountID, "sid": uuid.NewString(), "jti": uuid.NewString(),
 		"iss": postTokenConfig.Issuer, "aud": postTokenConfig.Audience,
-		"token_type": "session", "role": "USER",
+		"token_type": "session", "role": role,
 		"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
 	}).SignedString([]byte(postTokenConfig.Secret))
 	if err != nil {

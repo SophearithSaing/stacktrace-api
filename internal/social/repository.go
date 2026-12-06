@@ -36,42 +36,6 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-// createRootPost inserts the post and its validated mention set in one transaction.
-func (r *Repository) createRootPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return Post{}, fmt.Errorf("begin post creation: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	post, err := createPostInTx(ctx, tx, &authorID, nil, nil, payload)
-	if err != nil {
-		return Post{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Post{}, fmt.Errorf("commit post creation: %w", err)
-	}
-	return post, nil
-}
-
-// createReply inherits the existing parent's root and atomically stores the reply and mentions.
-func (r *Repository) createReply(ctx context.Context, authorID, parentID string, payload PostPayload) (Post, error) {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return Post{}, fmt.Errorf("begin reply creation: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	post, err := createPostInTx(ctx, tx, &authorID, nil, &parentID, payload)
-	if err != nil {
-		return Post{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Post{}, fmt.Errorf("commit reply creation: %w", err)
-	}
-	return post, nil
-}
-
 // createPostInTx builds a root post or inherits the root of an existing parent.
 func createPostInTx(ctx context.Context, tx pgx.Tx, accountID, agentID, parentID *string, payload PostPayload) (Post, error) {
 	id := uuid.NewString()

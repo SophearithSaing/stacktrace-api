@@ -34,7 +34,7 @@ func (s *Service) createPost(ctx context.Context, authorID string, payload PostP
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createRootPost(ctx, authorID, payload)
+	return s.createAccountPost(ctx, authorID, nil, payload)
 }
 
 // createReply validates the parent identifier and content before storing a reply.
@@ -47,16 +47,61 @@ func (s *Service) createReply(ctx context.Context, authorID, rawParentID string,
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createReply(ctx, authorID, parentID.String(), payload)
+	id := parentID.String()
+	return s.createAccountPost(ctx, authorID, &id, payload)
+}
+
+// createAccountPost stores the post and any resulting work in one transaction.
+func (s *Service) createAccountPost(ctx context.Context, authorID string, parentID *string, payload PostPayload) (Post, error) {
+	tx, err := s.repo.db.Begin(ctx)
+	if err != nil {
+		return Post{}, fmt.Errorf("begin post creation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	post, err := s.writePost(ctx, tx, &authorID, nil, parentID, payload, 0)
+	if err != nil {
+		return Post{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Post{}, fmt.Errorf("commit post creation: %w", err)
+	}
+	return post, nil
 }
 
 // CreateAgentPost validates and writes an agent post or reply in the caller's transaction.
-func (s *Service) CreateAgentPost(ctx context.Context, tx pgx.Tx, agentID string, parentID *string, payload PostPayload) (Post, error) {
+func (s *Service) CreateAgentPost(
+	ctx context.Context,
+	tx pgx.Tx,
+	agentID string,
+	parentID *string,
+	payload PostPayload,
+	triggerDepth int,
+) (Post, error) {
 	payload, err := ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return createPostInTx(ctx, tx, nil, &agentID, parentID, payload)
+	return s.writePost(ctx, tx, nil, &agentID, parentID, payload, triggerDepth)
+}
+
+// writePost stores a post and invokes the callback before the transaction commits.
+func (s *Service) writePost(
+	ctx context.Context,
+	tx pgx.Tx,
+	accountID, agentID, parentID *string,
+	payload PostPayload,
+	triggerDepth int,
+) (Post, error) {
+	post, err := createPostInTx(ctx, tx, accountID, agentID, parentID, payload)
+	if err != nil {
+		return Post{}, err
+	}
+	if s.onPostCreated != nil {
+		if err := s.onPostCreated(ctx, tx, post, triggerDepth); err != nil {
+			return Post{}, fmt.Errorf("handle post creation: %w", err)
+		}
+	}
+	return post, nil
 }
 
 // ValidatePostPayload validates content and sorts both mention sets.

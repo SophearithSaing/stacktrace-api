@@ -20,12 +20,16 @@ var ErrInvalidReaction = errors.New("reaction type must contain 1–32 character
 
 // Service manages social interactions.
 type Service struct {
-	repo *Repository
+	repo          *Repository
+	onPostCreated func(context.Context, pgx.Tx, Post, int) error
 }
 
-// NewService creates a social service with its repository.
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+// NewService creates a social service with an optional in-transaction post callback.
+func NewService(
+	repo *Repository,
+	onPostCreated func(context.Context, pgx.Tx, Post, int) error,
+) *Service {
+	return &Service{repo: repo, onPostCreated: onPostCreated}
 }
 
 // createPost validates content without changing its formatting.

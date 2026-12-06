@@ -87,7 +87,7 @@ func run() error {
 	agentJobHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 
 	socialRepo := social.NewRepository(db)
-	socialService := social.NewService(socialRepo)
+	socialService := social.NewService(socialRepo, agentJobService.QueuePostTriggers)
 	socialHandler := social.NewHandler(socialService)
 	socialHandler.RegisterRoutes(mux, authHandler.RequireAuth)
 

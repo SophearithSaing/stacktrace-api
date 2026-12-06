@@ -42,9 +42,8 @@ func run() error {
 	defer db.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	err = db.Ping(ctx)
-	cancel()
-	if err != nil {
+	defer cancel()
+	if err := db.Ping(ctx); err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	slog.Info("database connected")
@@ -61,6 +60,11 @@ func run() error {
 		RefreshLifetime: cfg.JWTRefreshExpiresIn,
 	}
 	authService := auth.NewService(authRepo, tokenConfig)
+	if err := authService.BootstrapAdmin(ctx, cfg.AdminPassword); err != nil {
+		return fmt.Errorf("bootstrap admin: %w", err)
+	}
+	cancel()
+
 	cookieConfig := auth.CookieConfig{SameSite: http.SameSiteLaxMode}
 	if cfg.AppEnv == config.AppEnvProduction {
 		cookieConfig.Secure = true

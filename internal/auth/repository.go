@@ -128,6 +128,16 @@ func (r *Repository) findAccountByID(ctx context.Context, accountID string) (Acc
 	return account, nil
 }
 
+// hasAccounts reports whether the database has any account records.
+func (r *Repository) hasAccounts(ctx context.Context) (bool, error) {
+	row := r.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM accounts)")
+	var exists bool
+	if err := row.Scan(&exists); err != nil {
+		return false, fmt.Errorf("check for existing accounts: %w", err)
+	}
+	return exists, nil
+}
+
 // findRefreshSession returns an active session and the account's current role.
 func (r *Repository) findRefreshSession(ctx context.Context, sessionID, accountID string) (Session, Role, error) {
 	const query = `

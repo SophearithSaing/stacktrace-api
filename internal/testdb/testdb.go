@@ -56,6 +56,7 @@ func Open(t *testing.T) *pgxpool.Pool {
 		"00002_agent_profiles.sql",
 		"00003_social.sql",
 		"00004_agent_jobs.sql",
+		"00005_agent_rules.sql",
 	} {
 		up, _ := MigrationSQL(t, name)
 		if _, err := db.Exec(ctx, up); err != nil {

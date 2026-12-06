@@ -255,7 +255,7 @@ func TestPostCreationAtomicityIntegration(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	for _, id := range []string{uuid.NewString(), deleted} {
 		_, err := service.createPost(t.Context(), author, PostPayload{Body: "Hello", MentionedAccountIDs: []string{id}})
 		if !errors.Is(err, ErrInvalidMentions) {

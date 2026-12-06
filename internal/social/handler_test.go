@@ -25,7 +25,7 @@ var postTokenConfig = auth.TokenConfig{
 func postTestMux(db *pgxpool.Pool) *http.ServeMux {
 	mux := http.NewServeMux()
 	authHandler := auth.NewHandler(auth.NewService(nil, postTokenConfig), auth.CookieConfig{})
-	NewHandler(NewService(NewRepository(db))).RegisterRoutes(mux, authHandler.RequireAuth)
+	NewHandler(NewService(NewRepository(db), nil)).RegisterRoutes(mux, authHandler.RequireAuth)
 	return mux
 }
 

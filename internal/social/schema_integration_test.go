@@ -169,6 +169,10 @@ func TestSocialSchemaIntegration(t *testing.T) {
 	})
 
 	t.Run("rollback and reapply", func(t *testing.T) {
+		rulesUp, rulesDown := testdb.MigrationSQL(t, "00005_agent_rules.sql")
+		if _, err := db.Exec(ctx, rulesDown); err != nil {
+			t.Fatal(err)
+		}
 		jobsUp, jobsDown := testdb.MigrationSQL(t, "00004_agent_jobs.sql")
 		if _, err := db.Exec(ctx, jobsDown); err != nil {
 			t.Fatal(err)
@@ -195,6 +199,9 @@ func TestSocialSchemaIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := db.Exec(ctx, jobsUp); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, rulesUp); err != nil {
 			t.Fatal(err)
 		}
 		id := uuid.NewString()

@@ -120,8 +120,7 @@ func TestPostTriggersIntegration(t *testing.T) {
 	const reenabled = `{"trigger_type":"MENTION","action_type":"CREATE_POST","instructions":"edited","enabled":true}`
 	mentionPath := rulePath + "/" + mentionRule.ID
 	writeTestRule(t, mux, http.MethodPut, mentionPath, token, disabled)
-	socialService := social.NewService(social.NewRepository(db))
-	socialService.SetPostCreatedHook(jobService.QueuePostTriggers)
+	socialService := social.NewService(social.NewRepository(db), jobService.QueuePostTriggers)
 	var prompts []string
 	worker := NewWorker(
 		repo,
@@ -192,8 +191,7 @@ func TestAgentReplyRulePauseIntegration(t *testing.T) {
 		`{"trigger_type":"REPLY","action_type":"ADD_REACTION","instructions":"acknowledge","enabled":true}`,
 	)
 	repo := NewRepository(db)
-	socialService := social.NewService(social.NewRepository(db))
-	socialService.SetPostCreatedHook(NewService(repo).QueuePostTriggers)
+	socialService := social.NewService(social.NewRepository(db), NewService(repo).QueuePostTriggers)
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +262,7 @@ func TestScheduledRulesIntegration(t *testing.T) {
 	}
 	worker := NewWorker(
 		NewRepository(db),
-		social.NewService(social.NewRepository(db)),
+		social.NewService(social.NewRepository(db), nil),
 		generatorFunc(func(context.Context, GenerationRequest) (json.RawMessage, error) {
 			return json.RawMessage(`{"body":"Scheduled post"}`), nil
 		}),

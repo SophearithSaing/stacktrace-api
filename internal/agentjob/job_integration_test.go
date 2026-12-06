@@ -63,7 +63,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 	var calls atomic.Int32
 	worker := NewWorker(
 		NewRepository(db),
-		social.NewService(social.NewRepository(db)),
+		social.NewService(social.NewRepository(db), nil),
 		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
 			calls.Add(1)
 			switch input.Action {
@@ -165,7 +165,7 @@ func TestManualJobRecoveryIntegration(t *testing.T) {
 	var calls atomic.Int32
 	worker := NewWorker(
 		repo,
-		social.NewService(social.NewRepository(db)),
+		social.NewService(social.NewRepository(db), nil),
 		generatorFunc(func(context.Context, GenerationRequest) (json.RawMessage, error) {
 			calls.Add(1)
 			return json.RawMessage(`{"body":"Saved across retry"}`), nil
@@ -217,7 +217,7 @@ func TestManualJobGenerationFailureIntegration(t *testing.T) {
 	agentID := testAgent(t, db, admin)
 	jobs := "/api/v1/admin/agents/" + agentID + "/jobs"
 	repo := NewRepository(db)
-	service := social.NewService(social.NewRepository(db))
+	service := social.NewService(social.NewRepository(db), nil)
 	for _, tt := range []struct {
 		key     string
 		raw     json.RawMessage
@@ -257,8 +257,10 @@ func TestManualJobGenerationFailureIntegration(t *testing.T) {
 // testMux registers job and social routes using real authentication middleware.
 func testMux(db *pgxpool.Pool) *http.ServeMux {
 	mux, authHandler := testhttp.NewMux(db)
-	NewHandler(NewService(NewRepository(db))).RegisterRoutes(mux, authHandler.RequireAdmin)
-	social.NewHandler(social.NewService(social.NewRepository(db))).RegisterRoutes(mux, authHandler.RequireAuth)
+	jobService := NewService(NewRepository(db))
+	NewHandler(jobService).RegisterRoutes(mux, authHandler.RequireAdmin)
+	socialService := social.NewService(social.NewRepository(db), jobService.QueuePostTriggers)
+	social.NewHandler(socialService).RegisterRoutes(mux, authHandler.RequireAuth)
 	return mux
 }
 

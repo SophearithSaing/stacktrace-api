@@ -21,7 +21,7 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 	author := socialTestAccount(t, db)
 	replyAuthor := socialTestAccount(t, db)
 	agent := socialTestAgent(t, db, author)
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
@@ -147,12 +147,12 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 func TestReplyPaginationIntegration(t *testing.T) {
 	db := testDatabase(t)
 	author := socialTestAccount(t, db)
-	repo := NewRepository(db)
-	root, err := repo.createRootPost(t.Context(), author, PostPayload{Body: "Root"})
+	service := NewService(NewRepository(db), nil)
+	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRoot, err := repo.createRootPost(t.Context(), author, PostPayload{Body: "Other root"})
+	otherRoot, err := service.createPost(t.Context(), author, PostPayload{Body: "Other root"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,10 +173,10 @@ func TestReplyPaginationIntegration(t *testing.T) {
 		}
 		want = append(want, id)
 	}
-	if _, err := repo.createReply(t.Context(), author, otherRoot.ID, PostPayload{Body: "Other conversation"}); err != nil {
+	if _, err := service.createReply(t.Context(), author, otherRoot.ID, PostPayload{Body: "Other conversation"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.createReply(t.Context(), author, want[1], PostPayload{Body: "Nested child"}); err != nil {
+	if _, err := service.createReply(t.Context(), author, want[1], PostPayload{Body: "Nested child"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -211,7 +211,7 @@ func TestReplyCreationAtomicityIntegration(t *testing.T) {
 	author := socialTestAccount(t, db)
 	agent := socialTestAgent(t, db, author)
 	payload := PostPayload{Body: "Hello", MentionedAccountIDs: []string{author}, MentionedAgentIDs: []string{agent}}
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)

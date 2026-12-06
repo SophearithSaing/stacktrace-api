@@ -18,7 +18,7 @@ func TestReactionsIntegration(t *testing.T) {
 	author := socialTestAccount(t, db)
 	other := socialTestAccount(t, db)
 	viewer := socialTestAccount(t, db)
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestReactionsIntegration(t *testing.T) {
 func TestReactionConcurrentIdempotencyIntegration(t *testing.T) {
 	db := testDatabase(t)
 	author := socialTestAccount(t, db)
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	post, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)

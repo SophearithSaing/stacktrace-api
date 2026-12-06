@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Handler serves the manual job endpoints.
+// Handler serves the job and rule endpoints.
 type Handler struct {
 	service *Service
 }
@@ -89,6 +89,61 @@ func (h *Handler) scheduleJobNow(w http.ResponseWriter, r *http.Request, fromSta
 	response.JSON(w, http.StatusOK, job)
 }
 
+// listRules returns the rules for the agent in the route.
+func (h *Handler) listRules(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := readAgentID(w, r)
+	if !ok {
+		return
+	}
+	rules, err := h.service.listRules(r.Context(), agentID)
+	if err != nil {
+		writeRuleError(w, r, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, rules)
+}
+
+// createRule accepts and returns a new rule.
+func (h *Handler) createRule(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := readAgentID(w, r)
+	if !ok {
+		return
+	}
+	var payload rulePayload
+	if !readPayload(w, r, &payload) {
+		return
+	}
+	rule, err := h.service.createRule(r.Context(), agentID, payload)
+	if err != nil {
+		writeRuleError(w, r, err)
+		return
+	}
+	response.JSON(w, http.StatusCreated, rule)
+}
+
+// replaceRule replaces the configuration of a rule belonging to the agent.
+func (h *Handler) replaceRule(w http.ResponseWriter, r *http.Request) {
+	agentID, ok := readAgentID(w, r)
+	if !ok {
+		return
+	}
+	ruleID, err := uuid.Parse(r.PathValue("rule_id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "INVALID_RULE", "rule ID must be a UUID")
+		return
+	}
+	var payload rulePayload
+	if !readPayload(w, r, &payload) {
+		return
+	}
+	rule, err := h.service.replaceRule(r.Context(), agentID, ruleID.String(), payload)
+	if err != nil {
+		writeRuleError(w, r, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, rule)
+}
+
 // readJobIDs parses the agent and job route IDs.
 func readJobIDs(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	agentID, ok := readAgentID(w, r)
@@ -103,7 +158,7 @@ func readJobIDs(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	return agentID, jobID.String(), true
 }
 
-// readAgentID parses the agent ID from the job route.
+// readAgentID parses the agent ID from the route.
 func readAgentID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	id, err := uuid.Parse(r.PathValue("agent_id"))
 	if err != nil {
@@ -113,8 +168,8 @@ func readAgentID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id.String(), true
 }
 
-// readPayload decodes one bounded job request and rejects unknown fields.
-func readPayload(w http.ResponseWriter, r *http.Request, payload *jobPayload) bool {
+// readPayload decodes one bounded JSON request and rejects unknown fields.
+func readPayload(w http.ResponseWriter, r *http.Request, payload any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -145,5 +200,19 @@ func (h *Handler) writeJobError(w http.ResponseWriter, r *http.Request, err erro
 	default:
 		slog.ErrorContext(r.Context(), "agent job request failed", "error", err)
 		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not process agent profile")
+	}
+}
+
+// writeRuleError maps rule failures to HTTP responses.
+func writeRuleError(w http.ResponseWriter, r *http.Request, err error) {
+	var invalid invalidRuleError
+	switch {
+	case errors.As(err, &invalid):
+		response.Error(w, http.StatusBadRequest, "INVALID_RULE", invalid.Error())
+	case errors.Is(err, errRuleNotFound):
+		response.Error(w, http.StatusNotFound, "RULE_NOT_FOUND", "agent or rule not found")
+	default:
+		slog.ErrorContext(r.Context(), "agent rule request failed", "error", err)
+		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not process agent rule")
 	}
 }

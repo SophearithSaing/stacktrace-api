@@ -71,18 +71,34 @@ func (r *Repository) createSession(ctx context.Context, session Session, refresh
 	return nil
 }
 
-// createAccount inserts a human USER account and returns its public fields.
+// createAccount inserts a regular user account.
 func (r *Repository) createAccount(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
+	return r.insertAccount(ctx, username, displayName, passwordHash, RoleUser)
+}
+
+// createAdmin inserts an admin account.
+func (r *Repository) createAdmin(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
+	return r.insertAccount(ctx, username, displayName, passwordHash, RoleAdmin)
+}
+
+// insertAccount writes an account with the role selected by the repository method.
+func (r *Repository) insertAccount(ctx context.Context, username, displayName, passwordHash string, role Role) (Account, error) {
 	const query = `
-		INSERT INTO accounts (username, display_name, password_hash)
-		VALUES ($1, $2, $3)
+		INSERT INTO accounts (username, display_name, password_hash, role)
+		VALUES ($1, $2, $3, $4)
 		RETURNING id, username, display_name, role,
 		          created_at, updated_at, deleted_at`
 
 	var account Account
-	err := r.db.QueryRow(ctx, query, username, displayName, passwordHash).Scan(
-		&account.ID, &account.Username, &account.DisplayName, &account.Role,
-		&account.CreatedAt, &account.UpdatedAt, &account.DeletedAt,
+	row := r.db.QueryRow(ctx, query, username, displayName, passwordHash, role)
+	err := row.Scan(
+		&account.ID,
+		&account.Username,
+		&account.DisplayName,
+		&account.Role,
+		&account.CreatedAt,
+		&account.UpdatedAt,
+		&account.DeletedAt,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"stacktrace-api/internal/agent"
+	"stacktrace-api/internal/agentjob"
 	"stacktrace-api/internal/auth"
 	"stacktrace-api/internal/config"
 	"stacktrace-api/internal/middleware"
@@ -73,6 +74,11 @@ func run() error {
 	agentHandler := agent.NewHandler(agentService)
 	agentHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 
+	agentJobRepo := agentjob.NewRepository(db)
+	agentJobService := agentjob.NewService(agentJobRepo)
+	agentJobHandler := agentjob.NewHandler(agentJobService)
+	agentJobHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
+
 	socialRepo := social.NewRepository(db)
 	socialService := social.NewService(socialRepo)
 	socialHandler := social.NewHandler(socialService)
@@ -91,6 +97,19 @@ func run() error {
 		Handler:           middleware.CORS(cfg.ClientURL, csrf.Handler(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+
+	togetherClient := agentjob.NewTogetherClient(cfg.TogetherAPIKey, cfg.TogetherModel)
+	worker := agentjob.NewWorker(agentJobRepo, socialService, togetherClient)
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		worker.Run(workerCtx)
+	}()
+	defer func() {
+		stopWorker()
+		<-workerDone
+	}()
 
 	slog.Info("server listening", "address", server.Addr)
 	return server.ListenAndServe()

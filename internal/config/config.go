@@ -28,9 +28,10 @@ type Config struct {
 	JWTRefreshExpiresIn time.Duration
 	TogetherAPIKey      string
 	TogetherModel       string
+	AdminPassword       string
 }
 
-// Load reads and validates all required environment settings without defaults.
+// Load reads server settings and validates required environment variables.
 func Load() (Config, error) {
 	appEnv, err := required("APP_ENV")
 	if err != nil {
@@ -105,6 +106,7 @@ func Load() (Config, error) {
 		JWTRefreshExpiresIn: jwtRefreshExpiresIn,
 		TogetherAPIKey:      togetherAPIKey,
 		TogetherModel:       togetherModel,
+		AdminPassword:       os.Getenv("ADMIN_PASSWORD"),
 	}, nil
 }
 

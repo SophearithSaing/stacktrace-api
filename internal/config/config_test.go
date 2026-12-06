@@ -80,6 +80,7 @@ func TestLoadOverrides(t *testing.T) {
 		"JWT_REFRESH_EXPIRES_IN": "24h",
 		"TOGETHER_API_KEY":       "custom-key",
 		"TOGETHER_MODEL":         "custom-model",
+		"ADMIN_PASSWORD":         "custom-admin-password",
 	} {
 		t.Setenv(name, value)
 	}
@@ -99,6 +100,7 @@ func TestLoadOverrides(t *testing.T) {
 		JWTRefreshExpiresIn: 24 * time.Hour,
 		TogetherAPIKey:      "custom-key",
 		TogetherModel:       "custom-model",
+		AdminPassword:       "custom-admin-password",
 	}
 	if got != want {
 		t.Error("configuration does not match environment overrides")
@@ -182,4 +184,5 @@ func setTestEnv(t *testing.T) {
 	t.Setenv("JWT_SECRET", "test-secret")
 	t.Setenv("TOGETHER_API_KEY", "test-api-key")
 	t.Setenv("TOGETHER_MODEL", "test-model")
+	t.Setenv("ADMIN_PASSWORD", "")
 }

@@ -104,7 +104,7 @@ func createPostInTx(ctx context.Context, tx pgx.Tx, accountID, agentID, parentID
 
 // insertPost validates participants and stores a server-defined post within the supplied transaction.
 func insertPost(ctx context.Context, tx pgx.Tx, post Post) (Post, error) {
-	if err := requirePostAuthor(ctx, tx, post); err != nil {
+	if err := requireParticipant(ctx, tx, post.AuthorAccountID, post.AuthorAgentID); err != nil {
 		return Post{}, err
 	}
 	if err := requireMentionTargets(ctx, tx, post.MentionedAccountIDs, `
@@ -142,17 +142,22 @@ func insertPost(ctx context.Context, tx pgx.Tx, post Post) (Post, error) {
 	return created, nil
 }
 
-// requirePostAuthor checks that exactly one eligible author is set and locks that author for the write.
-func requirePostAuthor(ctx context.Context, tx pgx.Tx, post Post) error {
+// requireParticipant checks that exactly one eligible actor is set and locks it for the write.
+func requireParticipant(ctx context.Context, tx pgx.Tx, accountID, agentID *string) error {
 	switch {
-	case post.AuthorAccountID != nil && post.AuthorAgentID == nil:
-		return requireActiveAccount(ctx, tx, *post.AuthorAccountID)
-	case post.AuthorAgentID != nil && post.AuthorAccountID == nil:
+	case accountID != nil && agentID == nil:
+		return requireActiveAccount(ctx, tx, *accountID)
+	case agentID != nil && accountID == nil:
 		var id string
-		err := tx.QueryRow(ctx, `
+		row := tx.QueryRow(
+			ctx,
+			`
 			SELECT id FROM agent_profiles
 			WHERE id = $1 AND enabled AND deleted_at IS NULL
-			FOR SHARE`, *post.AuthorAgentID).Scan(&id)
+			FOR SHARE`,
+			agentID,
+		)
+		err := row.Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAgentUnavailable
 		}

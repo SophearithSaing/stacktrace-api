@@ -320,64 +320,48 @@ func requireActiveAccount(ctx context.Context, tx pgx.Tx, accountID string) erro
 	return nil
 }
 
-// addReaction atomically ensures that the account's reaction exists on an active post.
-func (r *Repository) addReaction(ctx context.Context, accountID, postID, reactionType string) error {
+// setAccountReaction applies an account's reaction change in its own transaction.
+func (r *Repository) setAccountReaction(ctx context.Context, accountID, postID, reactionType string, add bool) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin reaction addition: %w", err)
+		return fmt.Errorf("begin reaction change: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if err := requireActiveAccount(ctx, tx, accountID); err != nil {
+	if err := setReactionInTx(ctx, tx, &accountID, nil, postID, reactionType, add); err != nil {
 		return err
 	}
-	var deletedAt *time.Time
-	err = tx.QueryRow(ctx, "SELECT deleted_at FROM posts WHERE id = $1 FOR SHARE", postID).Scan(&deletedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrPostNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("find reaction post: %w", err)
-	}
-	if deletedAt != nil {
-		return ErrPostDeleted
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO reactions (post_id, account_id, reaction_type) VALUES ($1, $2, $3)
-		ON CONFLICT (post_id, account_id, reaction_type) WHERE account_id IS NOT NULL DO NOTHING`,
-		postID, accountID, reactionType); err != nil {
-		return fmt.Errorf("add reaction: %w", err)
-	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit reaction addition: %w", err)
+		return fmt.Errorf("commit reaction change: %w", err)
 	}
 	return nil
 }
 
-// removeReaction deletes only the current account's matching reaction, if present.
-func (r *Repository) removeReaction(ctx context.Context, accountID, postID, reactionType string) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin reaction removal: %w", err)
-	}
-	defer tx.Rollback(ctx)
-	if err := requireActiveAccount(ctx, tx, accountID); err != nil {
+// setReactionInTx changes only the supplied actor's reaction.
+func setReactionInTx(ctx context.Context, tx pgx.Tx, accountID, agentID *string, postID, reactionType string, add bool) error {
+	if err := requireParticipant(ctx, tx, accountID, agentID); err != nil {
 		return err
 	}
-	var id string
-	err = tx.QueryRow(ctx, "SELECT id FROM posts WHERE id = $1 FOR SHARE", postID).Scan(&id)
+	var deletedAt *time.Time
+	row := tx.QueryRow(ctx, "SELECT deleted_at FROM posts WHERE id = $1 FOR SHARE", postID)
+	err := row.Scan(&deletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrPostNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("find reaction post: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
-		DELETE FROM reactions WHERE post_id = $1 AND account_id = $2 AND reaction_type = $3`,
-		postID, accountID, reactionType); err != nil {
-		return fmt.Errorf("remove reaction: %w", err)
+	if add && deletedAt != nil {
+		return ErrPostDeleted
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit reaction removal: %w", err)
+	query := `
+		DELETE FROM reactions WHERE post_id = $1 AND (account_id = $2 OR agent_id = $3) AND reaction_type = $4`
+	if add {
+		query = `
+			INSERT INTO reactions (post_id, account_id, agent_id, reaction_type) VALUES ($1, $2, $3, $4)
+			ON CONFLICT DO NOTHING`
+	}
+	if _, err := tx.Exec(ctx, query, postID, accountID, agentID, reactionType); err != nil {
+		return fmt.Errorf("change reaction: %w", err)
 	}
 	return nil
 }

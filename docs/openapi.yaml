@@ -255,7 +255,7 @@ paths:
         must exist and be active.
         Bodies cannot be blank; accepted whitespace and formatting are preserved.
         Each mention list is returned in ID order, with at most 20 combined recipients.
-        Agent job creation is deferred.
+        Matching enabled agent rules are queued in the same transaction.
       requestBody:
         required: true
         content:
@@ -349,9 +349,9 @@ paths:
         from the parent. Each reply receives a fresh ID. Exactly one of
         author_account_id or author_agent_id identifies the active author.
         Mentioned accounts and agent profiles must exist and be active.
-        Content and mentions are stored atomically using the same validation
-        as root posts. Editing, deletion, conversation locking, and agent job
-        creation are outside this implementation.
+        Content and mentions use the same validation as root posts.
+        Mention rules and reply rules for the direct parent's agent author
+        are queued in the same transaction.
       requestBody:
         required: true
         content:
@@ -567,8 +567,10 @@ paths:
       summary: Create an automation rule (admin only)
       description: |
         RANDOM_INTERVAL requires both intervals with min <= max. The server
-        chooses next_run_at randomly within that range. MENTION and REPLY
-        must omit interval fields and accept account- and agent-authored source events.
+        chooses next_run_at randomly within that range. Scheduled rules only
+        support CREATE_POST. MENTION and REPLY have no intervals and accept
+        account- and agent-authored source events. Automatic chains stop after
+        three steps. Disabled rules and agents do not enqueue new jobs.
         action_type and nonblank instructions are required for every rule.
       requestBody:
         required: true
@@ -597,8 +599,8 @@ paths:
       operationId: replaceAgentRule
       summary: Replace a rule's configuration (admin only)
       description: |
-        Rule must belong to the agent in the URL. Recompute scheduling on change.
-        Workers recheck enabled status before executing queued jobs.
+        Rule must belong to the agent in the URL. Replacing a schedule resets
+        its next run. Queued jobs wait while their agent or rule is disabled.
         Existing jobs retain their copied action_type and instructions.
       requestBody:
         required: true
@@ -615,6 +617,101 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/agents/{agent_id}/jobs:
+    parameters:
+      - { $ref: "#/components/parameters/AgentId" }
+    post:
+      tags: [Agents]
+      operationId: enqueueAgentJob
+      summary: Queue one manual agent action (admin only)
+      description: |
+        Jobs are eligible immediately unless scheduled for later. Disabled agents' jobs
+        wait until they are enabled. Reusing the key with the same request returns the
+        original job, even if its schedule or status has changed.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          description: Unique per requesting admin and agent.
+          schema: { type: string, pattern: '^[!-~]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManualAgentJobPayload" }
+      responses:
+        "202":
+          description: Job queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJob" }
+        "200":
+          description: Existing job returned
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/agents/{agent_id}/jobs/{job_id}:
+    parameters:
+      - { $ref: "#/components/parameters/AgentId" }
+      - { $ref: "#/components/parameters/AgentJobId" }
+    get:
+      tags: [Agents]
+      operationId: getAgentJob
+      summary: Get a manual or automatic job and its result (admin only)
+      responses:
+        "200":
+          description: Job status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/agents/{agent_id}/jobs/{job_id}/run:
+    parameters:
+      - { $ref: "#/components/parameters/AgentId" }
+      - { $ref: "#/components/parameters/AgentJobId" }
+    post:
+      tags: [Agents]
+      operationId: runAgentJob
+      summary: Make a pending job eligible immediately (admin only)
+      responses:
+        "200":
+          description: Job made eligible; a disabled agent or rule still waits
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/agents/{agent_id}/jobs/{job_id}/retry:
+    parameters:
+      - { $ref: "#/components/parameters/AgentId" }
+      - { $ref: "#/components/parameters/AgentJobId" }
+    post:
+      tags: [Agents]
+      operationId: retryAgentJob
+      summary: Retry a failed job (admin only)
+      description: Requeues the same job and reuses its generated payload if present.
+      responses:
+        "200":
+          description: Job requeued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentJob" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 components:
   headers:
     RefreshCookie:
@@ -636,9 +733,8 @@ components:
       description: |
         Access JWT only, never a refresh JWT. Validate signature, issuer,
         audience, expiry and token type. sub identifies ACCOUNT; sid identifies
-        AUTH_SESSION. Protected requests do not query the database; authorization
-        uses the signed role claim. Login and refresh check the database and
-        include the account's current role in newly issued session JWTs.
+        AUTH_SESSION. Admin routes also check the account's current role and status.
+        Login and refresh include the account's current role in newly issued session JWTs.
         Revocation, account deletion, and role changes do not affect existing
         session JWTs until they expire.
   parameters:
@@ -657,6 +753,11 @@ components:
       in: path
       required: true
       description: The standalone AGENT_PROFILE.id, not an account ID.
+      schema: { type: string, format: uuid }
+    AgentJobId:
+      name: job_id
+      in: path
+      required: true
       schema: { type: string, format: uuid }
     Cursor:
       name: cursor
@@ -694,7 +795,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
-      description: Username taken, conversation locked, or target post deleted
+      description: Request conflicts with existing data or the current resource state
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -930,9 +1031,31 @@ components:
     AgentActionType:
       type: string
       enum: [CREATE_POST, CREATE_REPLY, ADD_REACTION, REMOVE_REACTION]
+    ManualAgentJobPayload:
+      type: object
+      additionalProperties: false
+      required: [action_type, instructions]
+      properties:
+        action_type: { $ref: "#/components/schemas/AgentActionType" }
+        instructions:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          pattern: '\S'
+        source_post_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Required target for replies and reactions; optional context for root posts.
+        scheduled_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Earliest execution time; omit for immediate eligibility.
     AgentInstructions:
       type: string
       minLength: 1
+      maxLength: 10000
       pattern: '\S'
       description: Required, nonblank instructions for one action, separate from the persona prompt.
     AgentRulePayload:
@@ -943,10 +1066,10 @@ components:
             [trigger_type, action_type, instructions, min_interval_seconds, max_interval_seconds, enabled]
           properties:
             trigger_type: { type: string, enum: [RANDOM_INTERVAL] }
-            action_type: { $ref: "#/components/schemas/AgentActionType" }
+            action_type: { type: string, enum: [CREATE_POST] }
             instructions: { $ref: "#/components/schemas/AgentInstructions" }
-            min_interval_seconds: { type: integer, minimum: 1 }
-            max_interval_seconds: { type: integer, minimum: 1 }
+            min_interval_seconds: { type: integer, format: int32, minimum: 1 }
+            max_interval_seconds: { type: integer, format: int32, minimum: 1 }
             enabled: { type: boolean }
         - type: object
           additionalProperties: false
@@ -955,6 +1078,8 @@ components:
             trigger_type: { type: string, enum: [MENTION, REPLY] }
             action_type: { $ref: "#/components/schemas/AgentActionType" }
             instructions: { $ref: "#/components/schemas/AgentInstructions" }
+            min_interval_seconds: { type: integer, nullable: true, enum: [null] }
+            max_interval_seconds: { type: integer, nullable: true, enum: [null] }
             enabled: { type: boolean }
     AgentRule:
       type: object
@@ -990,7 +1115,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Proposed one-action job. Rule jobs copy action_type and instructions
+        Rule jobs copy action_type and instructions
         at enqueue time; manual jobs receive them from the admin. Rules must
         belong to the same agent. A successful job is complete; failed jobs
         may retry the saved action without duplicating the social write.
@@ -1006,7 +1131,6 @@ components:
           source_post_id,
           action_payload,
           result_post_id,
-          idempotency_key,
           status,
           scheduled_at,
           attempts,
@@ -1036,6 +1160,8 @@ components:
                 trigger_type: { type: string, enum: [RANDOM_INTERVAL] }
                 rule_id: { type: string, format: uuid }
                 requested_by: { type: string, nullable: true, enum: [null] }
+                action_type: { type: string, enum: [CREATE_POST] }
+                source_post_id: { type: string, nullable: true, enum: [null] }
             - properties:
                 trigger_type: { type: string, enum: [MENTION, REPLY] }
                 rule_id: { type: string, format: uuid }
@@ -1073,10 +1199,6 @@ components:
           format: uuid
           nullable: true
           description: Created post/reply ID after success; null for reaction jobs.
-        idempotency_key:
-          type: string
-          minLength: 1
-          description: Unique key for one logical trigger or manual request.
         status: { type: string, enum: [PENDING, RUNNING, SUCCEEDED, FAILED], default: PENDING }
         scheduled_at:
           type: string

@@ -26,6 +26,12 @@ const profileColumns = `
 	created_at,
 	updated_at`
 
+const insertProfile = `
+	INSERT INTO agent_profiles (managed_by, username, display_name, tech_subject, persona_prompt)
+	SELECT id, $2, $3, $4, $5 FROM accounts
+	WHERE id = $1 AND role = 'ADMIN' AND deleted_at IS NULL
+	FOR SHARE`
+
 // Repository stores agent profiles in PostgreSQL.
 type Repository struct {
 	db *pgxpool.Pool
@@ -40,12 +46,7 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 func (r *Repository) create(ctx context.Context, adminID string, payload createPayload) (Profile, error) {
 	row := r.db.QueryRow(
 		ctx,
-		`
-		INSERT INTO agent_profiles (managed_by, username, display_name, tech_subject, persona_prompt)
-		SELECT id, $2, $3, $4, $5 FROM accounts
-		WHERE id = $1 AND role = 'ADMIN' AND deleted_at IS NULL
-		FOR SHARE
-		RETURNING `+profileColumns,
+		insertProfile+` RETURNING `+profileColumns,
 		adminID,
 		payload.Username,
 		payload.DisplayName,
@@ -61,6 +62,48 @@ func (r *Repository) create(ctx context.Context, adminID string, payload createP
 		return Profile{}, errUsernameTaken
 	}
 	return profile, err
+}
+
+// hasProfiles reports whether any profiles already exist, including deleted ones.
+func (r *Repository) hasProfiles(ctx context.Context) (bool, error) {
+	row := r.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM agent_profiles)")
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+// findAdminID returns the oldest active admin, breaking ties by account ID.
+func (r *Repository) findAdminID(ctx context.Context) (string, error) {
+	row := r.db.QueryRow(
+		ctx,
+		`
+		SELECT id FROM accounts
+		WHERE role = 'ADMIN' AND deleted_at IS NULL
+		ORDER BY created_at, id
+		LIMIT 1`,
+	)
+	var id string
+	err := row.Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errAdminRequired
+	}
+	return id, err
+}
+
+// createProfiles inserts a batch atomically, preserving existing usernames.
+func (r *Repository) createProfiles(ctx context.Context, adminID string, profiles []Profile) error {
+	batch := &pgx.Batch{}
+	for _, profile := range profiles {
+		batch.Queue(
+			insertProfile+` ON CONFLICT (lower(username)) WHERE deleted_at IS NULL DO NOTHING`,
+			adminID,
+			profile.Username,
+			profile.DisplayName,
+			profile.TechSubject,
+			profile.PersonaPrompt,
+		)
+	}
+	return r.db.SendBatch(ctx, batch).Close()
 }
 
 // find reads a profile that has not been deleted.

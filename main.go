@@ -63,8 +63,6 @@ func run() error {
 	if err := authService.BootstrapAdmin(ctx, cfg.AdminPassword); err != nil {
 		return fmt.Errorf("bootstrap admin: %w", err)
 	}
-	cancel()
-
 	cookieConfig := auth.CookieConfig{SameSite: http.SameSiteLaxMode}
 	if cfg.AppEnv == config.AppEnvProduction {
 		cookieConfig.Secure = true
@@ -75,6 +73,11 @@ func run() error {
 
 	agentRepo := agent.NewRepository(db)
 	agentService := agent.NewService(agentRepo)
+	if err := agentService.BootstrapProfiles(ctx); err != nil {
+		return fmt.Errorf("bootstrap agent profiles: %w", err)
+	}
+	cancel()
+
 	agentHandler := agent.NewHandler(agentService)
 	agentHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 

@@ -36,7 +36,7 @@ type Worker struct {
 	generator Generator
 }
 
-// NewWorker creates a worker for the manual job queue.
+// NewWorker creates a worker for manual and automatic jobs.
 func NewWorker(repo *Repository, socialService *social.Service, generator Generator) *Worker {
 	return &Worker{repo: repo, social: socialService, generator: generator}
 }
@@ -50,6 +50,9 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		}
+		if err := w.scheduleNext(ctx); err != nil && ctx.Err() == nil {
+			slog.ErrorContext(ctx, "agent scheduler failed", "error", err)
 		}
 		worked, err := w.processNext(ctx)
 		if ctx.Err() != nil {
@@ -84,7 +87,7 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 
 	status := jobFailed
 	lastError := &message
-	if errors.Is(err, social.ErrAgentUnavailable) {
+	if errors.Is(err, social.ErrAgentUnavailable) || errors.Is(err, errRuleDisabled) {
 		status = jobPending
 		lastError = nil
 	}
@@ -184,6 +187,9 @@ func (w *Worker) applyJob(ctx context.Context, claim claimedJob, payload json.Ra
 	if err := lockJobClaim(ctx, tx, claim); err != nil {
 		return err
 	}
+	if err := requireEnabledRule(ctx, tx, claim.RuleID); err != nil {
+		return err
+	}
 	result, err := w.applyAction(ctx, tx, claim, payload)
 	if err != nil {
 		return err
@@ -209,7 +215,14 @@ func (w *Worker) applyAction(ctx context.Context, tx pgx.Tx, claim claimedJob, r
 				return nil, invalidJobError("reply target is missing")
 			}
 		}
-		post, err := w.social.CreateAgentPost(ctx, tx, claim.AgentID, parentID, payload)
+		post, err := w.social.CreateAgentPost(
+			ctx,
+			tx,
+			claim.AgentID,
+			parentID,
+			payload,
+			claim.triggerDepth,
+		)
 		if err != nil {
 			return nil, err
 		}

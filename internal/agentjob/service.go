@@ -37,3 +37,24 @@ func (s *Service) getJob(ctx context.Context, agentID, jobID string) (Job, error
 func (s *Service) scheduleJobNow(ctx context.Context, agentID, jobID, fromStatus string) (Job, error) {
 	return s.repo.scheduleJobNow(ctx, agentID, jobID, fromStatus)
 }
+
+// listRules returns the configured rules for an agent.
+func (s *Service) listRules(ctx context.Context, agentID string) ([]Rule, error) {
+	return s.repo.listRules(ctx, agentID)
+}
+
+// createRule validates an agent rule before storing it.
+func (s *Service) createRule(ctx context.Context, agentID string, payload rulePayload) (Rule, error) {
+	if err := payload.validate(); err != nil {
+		return Rule{}, err
+	}
+	return s.repo.createRule(ctx, agentID, payload, payload.initialDelay())
+}
+
+// replaceRule validates the replacement configuration and resets the schedule.
+func (s *Service) replaceRule(ctx context.Context, agentID, ruleID string, payload rulePayload) (Rule, error) {
+	if err := payload.validate(); err != nil {
+		return Rule{}, err
+	}
+	return s.repo.replaceRule(ctx, agentID, ruleID, payload, payload.initialDelay())
+}

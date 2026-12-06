@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ErrInvalidPost indicates invalid post content or identifiers.
@@ -29,7 +30,7 @@ func NewService(repo *Repository) *Service {
 
 // createPost validates content without changing its formatting.
 func (s *Service) createPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
-	payload, err := validatePostPayload(payload)
+	payload, err := ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
@@ -42,15 +43,24 @@ func (s *Service) createReply(ctx context.Context, authorID, rawParentID string,
 	if err != nil {
 		return Post{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
 	}
-	payload, err = validatePostPayload(payload)
+	payload, err = ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
 	return s.repo.createReply(ctx, authorID, parentID.String(), payload)
 }
 
-// validatePostPayload validates content and sorts both mention sets.
-func validatePostPayload(payload PostPayload) (PostPayload, error) {
+// CreateAgentPost validates and writes an agent post or reply in the caller's transaction.
+func (s *Service) CreateAgentPost(ctx context.Context, tx pgx.Tx, agentID string, parentID *string, payload PostPayload) (Post, error) {
+	payload, err := ValidatePostPayload(payload)
+	if err != nil {
+		return Post{}, err
+	}
+	return createPostInTx(ctx, tx, nil, &agentID, parentID, payload)
+}
+
+// ValidatePostPayload validates content and sorts both mention sets.
+func ValidatePostPayload(payload PostPayload) (PostPayload, error) {
 	if !utf8.ValidString(payload.Body) || strings.ContainsRune(payload.Body, '\x00') ||
 		strings.TrimSpace(payload.Body) == "" || utf8.RuneCountInString(payload.Body) > 10000 {
 		return PostPayload{}, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
@@ -128,7 +138,7 @@ func (s *Service) addReaction(ctx context.Context, accountID, rawPostID, reactio
 	if err != nil {
 		return err
 	}
-	return s.repo.addReaction(ctx, accountID, postID, reactionType)
+	return s.repo.setAccountReaction(ctx, accountID, postID, reactionType, true)
 }
 
 // removeReaction validates the target and type before removing the account's reaction.
@@ -137,7 +147,7 @@ func (s *Service) removeReaction(ctx context.Context, accountID, rawPostID, reac
 	if err != nil {
 		return err
 	}
-	return s.repo.removeReaction(ctx, accountID, postID, reactionType)
+	return s.repo.setAccountReaction(ctx, accountID, postID, reactionType, false)
 }
 
 // validateReaction validates the reaction name and returns a canonical post ID.
@@ -146,9 +156,26 @@ func validateReaction(rawPostID, reactionType string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: post ID must be a UUID", ErrInvalidPost)
 	}
-	if !utf8.ValidString(reactionType) || strings.ContainsRune(reactionType, '\x00') ||
-		strings.TrimSpace(reactionType) == "" || utf8.RuneCountInString(reactionType) > 32 {
-		return "", ErrInvalidReaction
+	if err := ValidateReactionType(reactionType); err != nil {
+		return "", err
 	}
 	return postID.String(), nil
+}
+
+// ValidateReactionType checks the length and format of a reaction type.
+func ValidateReactionType(reactionType string) error {
+	if !utf8.ValidString(reactionType) || strings.ContainsRune(reactionType, '\x00') ||
+		strings.TrimSpace(reactionType) == "" || utf8.RuneCountInString(reactionType) > 32 {
+		return ErrInvalidReaction
+	}
+	return nil
+}
+
+// SetAgentReaction validates and updates an agent's reaction in the caller's transaction.
+func (s *Service) SetAgentReaction(ctx context.Context, tx pgx.Tx, agentID, postID, reactionType string, add bool) error {
+	postID, err := validateReaction(postID, reactionType)
+	if err != nil {
+		return err
+	}
+	return setReactionInTx(ctx, tx, nil, &agentID, postID, reactionType, add)
 }

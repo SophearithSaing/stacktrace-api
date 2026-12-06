@@ -114,8 +114,8 @@ func (r *Repository) findJob(ctx context.Context, agentID, jobID string) (Job, e
 	return job, err
 }
 
-// makeJobDue makes a pending job eligible now or requeues a failed job.
-func (r *Repository) makeJobDue(ctx context.Context, agentID, jobID, fromStatus string) (Job, error) {
+// scheduleJobNow makes a pending job eligible now or requeues a failed job.
+func (r *Repository) scheduleJobNow(ctx context.Context, agentID, jobID, fromStatus string) (Job, error) {
 	row := r.db.QueryRow(
 		ctx,
 		`

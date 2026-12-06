@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Repository stores agent jobs in PostgreSQL.
+// Repository stores agent jobs and rules in PostgreSQL.
 type Repository struct {
 	db *pgxpool.Pool
 }
@@ -26,6 +26,8 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 const jobColumns = `
 	j.id,
 	j.agent_id,
+	j.rule_id,
+	j.trigger_type,
 	j.requested_by,
 	j.action_type,
 	j.instructions,
@@ -40,6 +42,17 @@ const jobColumns = `
 	j.finished_at,
 	j.created_at,
 	j.updated_at`
+
+const ruleColumns = `
+	r.id,
+	r.agent_id,
+	r.trigger_type,
+	r.action_type,
+	r.instructions,
+	r.min_interval_seconds,
+	r.max_interval_seconds,
+	r.next_run_at,
+	r.enabled`
 
 // enqueueJob inserts a manual job or returns the existing job for an identical request.
 func (r *Repository) enqueueJob(ctx context.Context, agentID, adminID, key string, payload jobPayload) (Job, bool, error) {
@@ -153,9 +166,11 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 			SELECT j.id, a.tech_subject, a.persona_prompt, p.body AS source_body
 			FROM agent_jobs j
 			JOIN agent_profiles a ON a.id = j.agent_id AND a.enabled AND a.deleted_at IS NULL
+			LEFT JOIN agent_rules r ON r.id = j.rule_id
 			LEFT JOIN posts p ON p.id = j.source_post_id AND p.deleted_at IS NULL
-			WHERE (j.status = 'PENDING' AND j.scheduled_at <= now())
-				OR (j.status = 'RUNNING' AND j.lease_expires_at <= now())
+			WHERE (j.rule_id IS NULL OR r.enabled)
+				AND ((j.status = 'PENDING' AND j.scheduled_at <= now())
+					OR (j.status = 'RUNNING' AND j.lease_expires_at <= now()))
 			ORDER BY j.scheduled_at, j.id
 			FOR UPDATE OF j SKIP LOCKED
 			LIMIT 1
@@ -168,10 +183,16 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 			attempts = j.attempts + 1,
 			updated_at = clock_timestamp()
 		FROM candidate c WHERE j.id = c.id
-		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body`,
+		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.trigger_depth`,
 		claim.token,
 	)
-	job, err := scanJob(row, &claim.techSubject, &claim.personaPrompt, &claim.sourceBody)
+	job, err := scanJob(
+		row,
+		&claim.techSubject,
+		&claim.personaPrompt,
+		&claim.sourceBody,
+		&claim.triggerDepth,
+	)
 	claim.Job = job
 	return claim, err
 }
@@ -268,6 +289,8 @@ func scanJob(row pgx.Row, extra ...any) (Job, error) {
 	fields := []any{
 		&job.ID,
 		&job.AgentID,
+		&job.RuleID,
+		&job.TriggerType,
 		&job.RequestedBy,
 		&job.ActionType,
 		&job.Instructions,
@@ -287,4 +310,109 @@ func scanJob(row pgx.Row, extra ...any) (Job, error) {
 		return Job{}, fmt.Errorf("read agent job: %w", err)
 	}
 	return job, nil
+}
+
+// listRules returns the rules belonging to an existing agent.
+func (r *Repository) listRules(ctx context.Context, agentID string) ([]Rule, error) {
+	row := r.db.QueryRow(ctx, `SELECT id FROM agent_profiles WHERE id = $1 AND deleted_at IS NULL`, agentID)
+	var id string
+	if err := row.Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errRuleNotFound
+		}
+		return nil, err
+	}
+	rows, err := r.db.Query(
+		ctx,
+		`SELECT `+ruleColumns+` FROM agent_rules r WHERE r.agent_id = $1 ORDER BY r.id`,
+		agentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	rules := make([]Rule, 0)
+	for rows.Next() {
+		rule, err := scanRule(rows)
+		if err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+	return rules, rows.Err()
+}
+
+// createRule stores a validated rule and initial schedule.
+func (r *Repository) createRule(ctx context.Context, agentID string, payload rulePayload, delay *int64) (Rule, error) {
+	row := r.db.QueryRow(
+		ctx,
+		`
+		INSERT INTO agent_rules AS r (
+			agent_id, trigger_type, action_type, instructions,
+			min_interval_seconds, max_interval_seconds, next_run_at, enabled
+		)
+		SELECT id, $2, $3, $4, $5, $6,
+			CASE WHEN $7::bigint IS NOT NULL THEN now() + make_interval(secs => $7) END, $8
+		FROM agent_profiles
+		WHERE id = $1 AND deleted_at IS NULL
+		RETURNING `+ruleColumns,
+		agentID,
+		payload.TriggerType,
+		payload.ActionType,
+		payload.Instructions,
+		payload.MinIntervalSeconds,
+		payload.MaxIntervalSeconds,
+		delay,
+		payload.Enabled,
+	)
+	return scanRule(row)
+}
+
+// replaceRule updates a rule and its next run without changing existing jobs.
+func (r *Repository) replaceRule(ctx context.Context, agentID, ruleID string, payload rulePayload, delay *int64) (Rule, error) {
+	row := r.db.QueryRow(
+		ctx,
+		`
+		UPDATE agent_rules r SET
+			trigger_type = $3,
+			action_type = $4,
+			instructions = $5,
+			min_interval_seconds = $6,
+			max_interval_seconds = $7,
+			next_run_at = CASE WHEN $8::bigint IS NOT NULL THEN now() + make_interval(secs => $8) END,
+			enabled = $9
+		FROM agent_profiles a
+		WHERE r.agent_id = $1 AND r.id = $2 AND a.id = r.agent_id AND a.deleted_at IS NULL
+		RETURNING `+ruleColumns,
+		agentID,
+		ruleID,
+		payload.TriggerType,
+		payload.ActionType,
+		payload.Instructions,
+		payload.MinIntervalSeconds,
+		payload.MaxIntervalSeconds,
+		delay,
+		payload.Enabled,
+	)
+	return scanRule(row)
+}
+
+// scanRule reads a rule and maps a missing row to a not-found error.
+func scanRule(row pgx.Row) (Rule, error) {
+	var rule Rule
+	err := row.Scan(
+		&rule.ID,
+		&rule.AgentID,
+		&rule.TriggerType,
+		&rule.ActionType,
+		&rule.Instructions,
+		&rule.MinIntervalSeconds,
+		&rule.MaxIntervalSeconds,
+		&rule.NextRunAt,
+		&rule.Enabled,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Rule{}, errRuleNotFound
+	}
+	return rule, err
 }

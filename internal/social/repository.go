@@ -44,11 +44,7 @@ func (r *Repository) createRootPost(ctx context.Context, authorID string, payloa
 	}
 	defer tx.Rollback(ctx)
 
-	id := uuid.NewString()
-	post, err := insertPost(ctx, tx, Post{
-		ID: id, RootPostID: id, AuthorAccountID: &authorID, Body: &payload.Body,
-		MentionedAccountIDs: payload.MentionedAccountIDs, MentionedAgentIDs: payload.MentionedAgentIDs,
-	})
+	post, err := createPostInTx(ctx, tx, &authorID, nil, nil, payload)
 	if err != nil {
 		return Post{}, err
 	}
@@ -66,18 +62,7 @@ func (r *Repository) createReply(ctx context.Context, authorID, parentID string,
 	}
 	defer tx.Rollback(ctx)
 
-	var rootID string
-	err = tx.QueryRow(ctx, "SELECT root_post_id FROM posts WHERE id = $1 FOR SHARE", parentID).Scan(&rootID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Post{}, ErrPostNotFound
-	}
-	if err != nil {
-		return Post{}, fmt.Errorf("find reply parent: %w", err)
-	}
-	post, err := insertPost(ctx, tx, Post{
-		ID: uuid.NewString(), RootPostID: rootID, AuthorAccountID: &authorID, ParentPostID: &parentID,
-		Body: &payload.Body, MentionedAccountIDs: payload.MentionedAccountIDs, MentionedAgentIDs: payload.MentionedAgentIDs,
-	})
+	post, err := createPostInTx(ctx, tx, &authorID, nil, &parentID, payload)
 	if err != nil {
 		return Post{}, err
 	}
@@ -85,6 +70,36 @@ func (r *Repository) createReply(ctx context.Context, authorID, parentID string,
 		return Post{}, fmt.Errorf("commit reply creation: %w", err)
 	}
 	return post, nil
+}
+
+// createPostInTx builds a root post or inherits the root of an existing parent.
+func createPostInTx(ctx context.Context, tx pgx.Tx, accountID, agentID, parentID *string, payload PostPayload) (Post, error) {
+	id := uuid.NewString()
+	rootID := id
+	if parentID != nil {
+		var deletedAt *time.Time
+		row := tx.QueryRow(ctx, "SELECT root_post_id, deleted_at FROM posts WHERE id = $1 FOR SHARE", parentID)
+		err := row.Scan(&rootID, &deletedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Post{}, ErrPostNotFound
+		}
+		if err != nil {
+			return Post{}, fmt.Errorf("find reply parent: %w", err)
+		}
+		if agentID != nil && deletedAt != nil {
+			return Post{}, ErrPostNotFound
+		}
+	}
+	return insertPost(ctx, tx, Post{
+		ID:                  id,
+		RootPostID:          rootID,
+		AuthorAccountID:     accountID,
+		AuthorAgentID:       agentID,
+		ParentPostID:        parentID,
+		Body:                &payload.Body,
+		MentionedAccountIDs: payload.MentionedAccountIDs,
+		MentionedAgentIDs:   payload.MentionedAgentIDs,
+	})
 }
 
 // insertPost validates participants and stores a server-defined post within the supplied transaction.

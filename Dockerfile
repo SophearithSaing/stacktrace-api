@@ -9,6 +9,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY main.go ./
 COPY internal ./internal
+COPY migrations ./migrations
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /server .
 
 FROM alpine:3.23
@@ -17,7 +18,7 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=build /server ./server
 COPY --from=build /out/goose /usr/local/bin/goose
-COPY migrations ./migrations
+COPY migrations/*.sql ./migrations/
 USER 65532:65532
 
 EXPOSE 3000

@@ -16,6 +16,7 @@ import (
 	"stacktrace-api/internal/middleware"
 	"stacktrace-api/internal/response"
 	"stacktrace-api/internal/social"
+	"stacktrace-api/migrations"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -41,12 +42,23 @@ func run() error {
 	}
 	defer db.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := db.Ping(ctx); err != nil {
+	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 10*time.Second)
+	err = db.Ping(connectCtx)
+	cancelConnect()
+	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
-	slog.Info("database connected")
+
+	migrationCtx, cancelMigrations := context.WithTimeout(context.Background(), 3*time.Minute)
+	err = migrations.Apply(migrationCtx, db)
+	cancelMigrations()
+	if err != nil {
+		return fmt.Errorf("apply database migrations: %w", err)
+	}
+	slog.Info("database schema is up to date")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", health)

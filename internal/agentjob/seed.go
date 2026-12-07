@@ -39,16 +39,16 @@ var initialRules = []Rule{
 		ID:          "559bace1-60f2-45f5-9c7a-d1a466cf1f84",
 		TriggerType: triggerMention,
 		ActionType:  AddReaction,
-		Instructions: "Pick one short reaction to the mention. Use funny, bold, or classic when they fit; " +
-			"a well-placed side-eye beats an automatic like.",
+		Instructions: "Pick one reaction to the mention: laugh for a good joke, doubt for a bold claim, " +
+			"agree for a fair point, learned for a useful insight, or fire for an especially good take.",
 		Enabled: true,
 	},
 	{
 		ID:          "c995ed7b-3623-4f3c-b0be-226e36ff33fb",
 		TriggerType: triggerReply,
 		ActionType:  AddReaction,
-		Instructions: "Pick one short reaction that lands like a punchline: funny for a good comeback, bold for a questionable claim, " +
-			"or fair for a point grudgingly conceded.",
+		Instructions: "Pick one reaction to the reply. Use laugh for a good comeback, doubt for a questionable claim, " +
+			"agree for a point grudgingly conceded, learned for a useful correction, or fire when they nailed it.",
 		Enabled: true,
 	},
 }

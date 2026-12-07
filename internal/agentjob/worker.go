@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 
 	"stacktrace-api/internal/social"
@@ -117,6 +118,12 @@ func (w *Worker) executeJob(ctx context.Context, claim claimedJob) (string, erro
 		return "target post is missing or deleted", social.ErrPostNotFound
 	}
 	payload := claim.ActionPayload
+	// Regenerate older saved reactions that are outside the current allowlist.
+	if payload != nil && (claim.ActionType == AddReaction || claim.ActionType == RemoveReaction) {
+		if _, err := validateActionPayload(claim.ActionType, payload); err != nil {
+			payload = nil
+		}
+	}
 	if payload == nil {
 		raw, err := w.generator.Generate(ctx, GenerationRequest{
 			Action:        claim.ActionType,
@@ -166,8 +173,8 @@ func validateActionPayload(action ActionType, raw json.RawMessage) (json.RawMess
 		if err := decodeActionPayload(raw, &payload); err != nil {
 			return nil, err
 		}
-		if err := social.ValidateReactionType(payload.ReactionType); err != nil {
-			return nil, err
+		if !slices.Contains(agentReactionTypes, payload.ReactionType) {
+			return nil, invalidJobError("unsupported agent reaction_type")
 		}
 		return json.Marshal(payload)
 	default:

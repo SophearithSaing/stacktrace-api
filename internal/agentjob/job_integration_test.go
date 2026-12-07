@@ -78,7 +78,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 				}
 				return json.RawMessage(`{"body":"Agent reply"}`), nil
 			default:
-				return json.RawMessage(`{"reaction_type":"like"}`), nil
+				return json.RawMessage(`{"reaction_type":"laugh"}`), nil
 			}
 		}),
 	)
@@ -113,7 +113,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 		t.Fatalf("unexpected generated reply: %+v", post)
 	}
 
-	rec = testhttp.Request(mux, http.MethodPut, "/api/v1/posts/"+rootID+"/reactions/like", token, "", "")
+	rec = testhttp.Request(mux, http.MethodPut, "/api/v1/posts/"+rootID+"/reactions/laugh", token, "", "")
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("add account reaction: %d %s", rec.Code, rec.Body)
 	}
@@ -140,6 +140,48 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 	}
 	if calls.Load() != 6 {
 		t.Fatalf("generation calls = %d, want 6", calls.Load())
+	}
+}
+
+// TestAgentReactionAllowlistIntegration rejects unsupported output and regenerates stale saved reactions.
+func TestAgentReactionAllowlistIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	jobs := "/api/v1/admin/agents/" + agentID + "/jobs"
+	rec := testhttp.Request(mux, http.MethodPost, "/api/v1/posts", token, "", `{"body":"Human post"}`)
+	post := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+	job := enqueueTestJob(t, mux, jobs, token, "reaction-allowlist", AddReaction, &post.ID)
+
+	const unsupported = `{"reaction_type":"side_eye"}`
+	output := json.RawMessage(unsupported)
+	worker := NewWorker(
+		NewRepository(db),
+		social.NewService(social.NewRepository(db), nil),
+		generatorFunc(func(context.Context, GenerationRequest) (json.RawMessage, error) {
+			return output, nil
+		}),
+	)
+	failed := runTestJob(t, worker, mux, jobs, token, job.ID, "FAILED")
+	if failed.LastError == nil || *failed.LastError != "Together generated invalid action content" {
+		t.Fatalf("unexpected job failure: %+v", failed)
+	}
+	_, err := db.Exec(ctx, `UPDATE agent_jobs SET action_payload = $2::jsonb WHERE id = $1`, job.ID, unsupported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output = json.RawMessage(`{"reaction_type":"fire"}`)
+	rec = testhttp.Request(mux, http.MethodPost, jobs+"/"+job.ID+"/retry", token, "", "")
+	testhttp.Decode[Job](t, rec, http.StatusOK)
+	runTestJob(t, worker, mux, jobs, token, job.ID, "SUCCEEDED")
+
+	rec = testhttp.Request(mux, http.MethodGet, "/api/v1/posts/"+post.ID, token, "", "")
+	post = testhttp.Decode[social.Post](t, rec, http.StatusOK)
+	if len(post.Reactions) != 1 || post.Reactions[0].ReactionType != "fire" {
+		t.Fatalf("unexpected reactions: %+v", post.Reactions)
 	}
 }
 

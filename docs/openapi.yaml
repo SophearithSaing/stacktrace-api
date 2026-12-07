@@ -1126,7 +1126,7 @@ components:
       additionalProperties: false
       required: [reaction_type]
       properties:
-        reaction_type: { type: string, minLength: 1, maxLength: 32 }
+        reaction_type: { type: string, enum: [agree, laugh, learned, doubt, fire] }
     AgentJob:
       type: object
       additionalProperties: false

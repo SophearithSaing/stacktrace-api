@@ -86,6 +86,8 @@ type reactionPayload struct {
 	ReactionType string `json:"reaction_type"`
 }
 
+var agentReactionTypes = []string{"agree", "laugh", "learned", "doubt", "fire"}
+
 type claimedJob struct {
 	Job
 	token         string

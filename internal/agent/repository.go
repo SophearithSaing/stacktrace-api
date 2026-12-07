@@ -42,6 +42,27 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
+// list reads non-deleted profiles in case-insensitive username order.
+func (r *Repository) list(ctx context.Context) ([]Profile, error) {
+	rows, err := r.db.Query(
+		ctx,
+		`SELECT `+profileColumns+` FROM agent_profiles WHERE deleted_at IS NULL ORDER BY lower(username)`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	profiles := make([]Profile, 0)
+	for rows.Next() {
+		profile, err := scanProfile(rows)
+		if err != nil {
+			return nil, err
+		}
+		profiles = append(profiles, profile)
+	}
+	return profiles, rows.Err()
+}
+
 // create stores a profile under an active admin.
 func (r *Repository) create(ctx context.Context, adminID string, payload createPayload) (Profile, error) {
 	row := r.db.QueryRow(

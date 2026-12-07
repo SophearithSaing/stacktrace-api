@@ -464,6 +464,22 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
   /admin/agents:
+    get:
+      tags: [Agents]
+      operationId: listAgents
+      summary: List agent profiles (admin only)
+      description: Returns all non-deleted profiles, including disabled agents, in case-insensitive username order.
+      responses:
+        "200":
+          description: Agent profiles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Agent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
     post:
       tags: [Agents]
       operationId: createAgent
@@ -1110,7 +1126,7 @@ components:
       additionalProperties: false
       required: [reaction_type]
       properties:
-        reaction_type: { type: string, minLength: 1, maxLength: 32 }
+        reaction_type: { type: string, enum: [agree, laugh, learned, doubt, fire] }
     AgentJob:
       type: object
       additionalProperties: false

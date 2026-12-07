@@ -160,7 +160,7 @@ func TestPostTriggersIntegration(t *testing.T) {
 		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
 			prompts = append(prompts, input.Instructions)
 			if input.Action == AddReaction {
-				return json.RawMessage(`{"reaction_type":"like"}`), nil
+				return json.RawMessage(`{"reaction_type":"agree"}`), nil
 			}
 			return json.RawMessage(`{"body":"Agent post","mentioned_agent_ids":["` + agentID + `"]}`), nil
 		}),
@@ -200,7 +200,7 @@ func TestPostTriggersIntegration(t *testing.T) {
 	}
 	rec = testhttp.Request(mux, http.MethodGet, "/api/v1/posts/"+reply.ID, token, "", "")
 	reply = testhttp.Decode[social.Post](t, rec, http.StatusOK)
-	if len(reply.Reactions) != 1 || reply.Reactions[0].ReactionType != "like" {
+	if len(reply.Reactions) != 1 || reply.Reactions[0].ReactionType != "agree" {
 		t.Fatalf("reply did not receive the agent reaction: %+v", reply.Reactions)
 	}
 }
@@ -250,7 +250,7 @@ func TestReplyExchangeIntegration(t *testing.T) {
 				return json.RawMessage(`{"body":"Agent reply"}`), nil
 			}
 			reactions++
-			return json.RawMessage(`{"reaction_type":"funny"}`), nil
+			return json.RawMessage(`{"reaction_type":"laugh"}`), nil
 		}),
 	)
 	for range 5 {
@@ -345,7 +345,7 @@ func TestAgentReplyRulePauseIntegration(t *testing.T) {
 			}
 			generatedReactions++
 			_, err := db.Exec(ctx, `UPDATE agent_rules SET enabled = false WHERE id = $1`, rule.ID)
-			return json.RawMessage(`{"reaction_type":"like"}`), err
+			return json.RawMessage(`{"reaction_type":"agree"}`), err
 		}),
 	)
 	jobs := agentPath + "/jobs"

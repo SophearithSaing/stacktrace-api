@@ -8,7 +8,6 @@ import (
 // Rule describes one recurring or event-based agent action.
 type Rule struct {
 	ID                 string      `json:"id"`
-	AgentID            string      `json:"agent_id"`
 	TriggerType        TriggerType `json:"trigger_type"`
 	ActionType         ActionType  `json:"action_type"`
 	Instructions       string      `json:"instructions"`
@@ -64,12 +63,12 @@ func (p rulePayload) validate() error {
 	return nil
 }
 
-// initialDelay chooses the first delay for a validated schedule.
-func (p rulePayload) initialDelay() *int64 {
-	if p.TriggerType != triggerRandomInterval {
+// initialDelay chooses the first delay when scheduling intervals are set.
+func initialDelay(minimum, maximum *int32) *int64 {
+	if minimum == nil || maximum == nil {
 		return nil
 	}
-	delay := randomInterval(*p.MinIntervalSeconds, *p.MaxIntervalSeconds)
+	delay := randomInterval(*minimum, *maximum)
 	return &delay
 }
 

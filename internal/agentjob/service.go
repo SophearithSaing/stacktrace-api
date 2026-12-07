@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Service manages manual agent jobs.
+// Service manages agent jobs and automation rules.
 type Service struct {
 	repo *Repository
 }
@@ -38,23 +38,23 @@ func (s *Service) scheduleJobNow(ctx context.Context, agentID, jobID, fromStatus
 	return s.repo.scheduleJobNow(ctx, agentID, jobID, fromStatus)
 }
 
-// listRules returns the configured rules for an agent.
-func (s *Service) listRules(ctx context.Context, agentID string) ([]Rule, error) {
-	return s.repo.listRules(ctx, agentID)
+// listRules returns the shared rules.
+func (s *Service) listRules(ctx context.Context) ([]Rule, error) {
+	return s.repo.listRules(ctx)
 }
 
-// createRule validates an agent rule before storing it.
-func (s *Service) createRule(ctx context.Context, agentID string, payload rulePayload) (Rule, error) {
+// createRule validates a shared rule before storing it.
+func (s *Service) createRule(ctx context.Context, payload rulePayload) (Rule, error) {
 	if err := payload.validate(); err != nil {
 		return Rule{}, err
 	}
-	return s.repo.createRule(ctx, agentID, payload, payload.initialDelay())
+	return s.repo.createRule(ctx, payload)
 }
 
 // replaceRule validates the replacement configuration and resets the schedule.
-func (s *Service) replaceRule(ctx context.Context, agentID, ruleID string, payload rulePayload) (Rule, error) {
+func (s *Service) replaceRule(ctx context.Context, ruleID string, payload rulePayload) (Rule, error) {
 	if err := payload.validate(); err != nil {
 		return Rule{}, err
 	}
-	return s.repo.replaceRule(ctx, agentID, ruleID, payload, payload.initialDelay())
+	return s.repo.replaceRule(ctx, ruleID, payload)
 }

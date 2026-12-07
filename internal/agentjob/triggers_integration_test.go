@@ -17,22 +17,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestRuleRoutesIntegration verifies admin access, validation, and rule ownership.
+const sharedRulePath = "/api/v1/admin/agent-rules"
+
+// TestRuleRoutesIntegration verifies admin access, validation, and shared rule management.
 func TestRuleRoutesIntegration(t *testing.T) {
 	db := testdb.Open(t)
 	mux := testMux(db)
 	admin := testhttp.Account(t, db, auth.RoleAdmin)
 	user := testhttp.Account(t, db, auth.RoleUser)
 	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
-	agentID := testAgent(t, db, admin)
-	path := "/api/v1/admin/agents/" + agentID + "/rules"
+	path := sharedRulePath
 
 	rec := testhttp.Request(mux, http.MethodGet, path, testhttp.SessionToken(t, user, auth.RoleUser), "", "")
 	testhttp.Decode[map[string]string](t, rec, http.StatusForbidden)
 	rec = testhttp.Request(mux, http.MethodGet, path, token, "", "")
 	rules := testhttp.Decode[[]Rule](t, rec, http.StatusOK)
 	if rules == nil || len(rules) != 0 {
-		t.Fatalf("new agent rules = %v, want an empty array", rules)
+		t.Fatalf("shared rules = %v, want an empty array", rules)
 	}
 	for _, body := range []string{
 		`{"trigger_type":"MENTION","action_type":"CREATE_REPLY","instructions":"reply"}`,
@@ -46,7 +47,7 @@ func TestRuleRoutesIntegration(t *testing.T) {
 
 	const event = `{"trigger_type":"MENTION","action_type":"CREATE_REPLY","instructions":"reply","enabled":true}`
 	rule := writeTestRule(t, mux, http.MethodPost, path, token, event)
-	if !rule.Enabled || rule.NextRunAt != nil || rule.AgentID != agentID {
+	if !rule.Enabled || rule.NextRunAt != nil {
 		t.Fatalf("unexpected event rule: %+v", rule)
 	}
 	rec = testhttp.Request(mux, http.MethodGet, path, token, "", "")
@@ -54,9 +55,40 @@ func TestRuleRoutesIntegration(t *testing.T) {
 	if len(rules) != 1 || rules[0].ID != rule.ID {
 		t.Fatalf("rule list = %+v", rules)
 	}
-	otherPath := "/api/v1/admin/agents/" + uuid.NewString() + "/rules/" + rule.ID
-	rec = testhttp.Request(mux, http.MethodPut, otherPath, token, "", event)
+	rec = testhttp.Request(mux, http.MethodPut, path+"/"+uuid.NewString(), token, "", event)
 	testhttp.Decode[map[string]string](t, rec, http.StatusNotFound)
+}
+
+// TestSharedMentionRuleIntegration verifies one mention rule queues a job for each mentioned agent.
+func TestSharedMentionRuleIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	first := testAgent(t, db, admin)
+	second := testAgentNamed(t, db, admin, "second_agent")
+	const event = `{"trigger_type":"MENTION","action_type":"CREATE_REPLY","instructions":"reply","enabled":true}`
+	shared := writeTestRule(t, mux, http.MethodPost, sharedRulePath, token, event)
+	body := `{"body":"Hello agents","mentioned_agent_ids":["` + first + `","` + second + `"]}`
+	rec := testhttp.Request(mux, http.MethodPost, "/api/v1/posts", token, "", body)
+	post := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+	var firstJobs, secondJobs, total int
+	err := db.QueryRow(
+		ctx,
+		`
+		SELECT count(*) FILTER (WHERE agent_id = $2 AND rule_id = $4),
+		       count(*) FILTER (WHERE agent_id = $3 AND rule_id = $4),
+		       count(*)
+		FROM agent_jobs WHERE source_post_id = $1`,
+		post.ID,
+		first,
+		second,
+		shared.ID,
+	).Scan(&firstJobs, &secondJobs, &total)
+	if err != nil || firstJobs != 1 || secondJobs != 1 || total != 2 {
+		t.Fatalf("jobs: first agent=%d second agent=%d total=%d error=%v", firstJobs, secondJobs, total, err)
+	}
 }
 
 // TestPostTriggersIntegration verifies atomic events, frozen instructions, and bounded agent chains.
@@ -68,7 +100,7 @@ func TestPostTriggersIntegration(t *testing.T) {
 	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
 	agentID := testAgent(t, db, admin)
 	agentPath := "/api/v1/admin/agents/" + agentID
-	rulePath := agentPath + "/rules"
+	rulePath := sharedRulePath
 	const original = `{"trigger_type":"MENTION","action_type":"CREATE_POST","instructions":"original","enabled":true}`
 	mentionRule := writeTestRule(t, mux, http.MethodPost, rulePath, token, original)
 	replyRule := writeTestRule(
@@ -186,7 +218,7 @@ func TestAgentReplyRulePauseIntegration(t *testing.T) {
 		t,
 		mux,
 		http.MethodPost,
-		agentPath+"/rules",
+		sharedRulePath,
 		token,
 		`{"trigger_type":"REPLY","action_type":"ADD_REACTION","instructions":"acknowledge","enabled":true}`,
 	)
@@ -256,7 +288,7 @@ func TestScheduledRulesIntegration(t *testing.T) {
 	agentID := testAgent(t, db, admin)
 	agentPath := "/api/v1/admin/agents/" + agentID
 	const input = `{"trigger_type":"RANDOM_INTERVAL","action_type":"CREATE_POST","instructions":"new post","min_interval_seconds":600,"max_interval_seconds":600,"enabled":true}`
-	rule := writeTestRule(t, mux, http.MethodPost, agentPath+"/rules", token, input)
+	rule := writeTestRule(t, mux, http.MethodPost, sharedRulePath, token, input)
 	if rule.NextRunAt == nil || !rule.NextRunAt.After(time.Now()) {
 		t.Fatalf("schedule has no future run: %+v", rule)
 	}
@@ -282,6 +314,11 @@ func TestScheduledRulesIntegration(t *testing.T) {
 	if _, err := db.Exec(ctx, `UPDATE agent_profiles SET enabled = true WHERE id = $1`, agentID); err != nil {
 		t.Fatal(err)
 	}
+	second := testAgentNamed(t, db, admin, "second_agent")
+	disabled := testAgentNamed(t, db, admin, "disabled_agent")
+	if _, err := db.Exec(ctx, `UPDATE agent_profiles SET enabled = false WHERE id = $1`, disabled); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(ctx, `ALTER TABLE agent_jobs ADD CONSTRAINT test_schedule_failure CHECK (trigger_type <> 'RANDOM_INTERVAL')`); err != nil {
 		t.Fatal(err)
 	}
@@ -302,24 +339,37 @@ func TestScheduledRulesIntegration(t *testing.T) {
 	}
 	group.Wait()
 	var advanced bool
-	var count int
+	var count, jobsDueAtPrevious int
 	row := db.QueryRow(
 		ctx,
 		`
-		SELECT next_run_at > now() + interval '9 minutes', (SELECT count(*) FROM agent_jobs WHERE rule_id = $1)
+		SELECT next_run_at > now() + interval '9 minutes',
+		       (SELECT count(*) FROM agent_jobs WHERE rule_id = $1),
+		       (SELECT count(*) FROM agent_jobs WHERE rule_id = $1 AND scheduled_at = $2)
 		FROM agent_rules WHERE id = $1`,
 		rule.ID,
+		previous,
 	)
-	if err := row.Scan(&advanced, &count); err != nil || !advanced || count != 1 {
-		t.Fatalf("schedule advanced=%t jobs=%d error=%v", advanced, count, err)
+	if err := row.Scan(&advanced, &count, &jobsDueAtPrevious); err != nil || !advanced || count != 2 || jobsDueAtPrevious != 2 {
+		t.Fatalf("schedule advanced=%t jobs=%d jobs at due time=%d error=%v", advanced, count, jobsDueAtPrevious, err)
 	}
-	var jobID string
-	if err := db.QueryRow(ctx, `SELECT id FROM agent_jobs WHERE rule_id = $1`, rule.ID).Scan(&jobID); err != nil {
-		t.Fatal(err)
+	var secondJobID, jobID string
+	for id, dest := range map[string]*string{agentID: &jobID, second: &secondJobID} {
+		if err := db.QueryRow(ctx, `SELECT id FROM agent_jobs WHERE rule_id = $1 AND agent_id = $2`, rule.ID, id).Scan(dest); err != nil {
+			t.Fatal(err)
+		}
 	}
-	job := runTestJob(t, worker, mux, agentPath+"/jobs", token, jobID, "SUCCEEDED")
-	if job.TriggerType != triggerRandomInterval || job.ResultPostID == nil || job.SourcePostID != nil {
-		t.Fatalf("unexpected scheduled job: %+v", job)
+	for range 2 {
+		if worked, err := worker.processNext(ctx); err != nil || !worked {
+			t.Fatalf("worker processed job = %t, error = %v", worked, err)
+		}
+	}
+	firstJob := getTestJob(t, mux, agentPath+"/jobs", token, jobID)
+	secondJob := getTestJob(t, mux, "/api/v1/admin/agents/"+second+"/jobs", token, secondJobID)
+	for _, job := range []Job{firstJob, secondJob} {
+		if job.Status != "SUCCEEDED" || job.TriggerType != triggerRandomInterval || job.ResultPostID == nil || job.SourcePostID != nil {
+			t.Fatalf("unexpected scheduled job: %+v", job)
+		}
 	}
 }
 

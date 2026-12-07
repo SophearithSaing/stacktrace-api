@@ -1,16 +1,14 @@
 package social
 
 import (
-	"context"
-	"crypto/rand"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+	"stacktrace-api/internal/testdb"
+
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -171,24 +169,39 @@ func TestSocialSchemaIntegration(t *testing.T) {
 	})
 
 	t.Run("rollback and reapply", func(t *testing.T) {
-		up, down := migrationSQL(t, "00002_social.sql")
+		rulesUp, rulesDown := testdb.MigrationSQL(t, "00005_agent_rules.sql")
+		if _, err := db.Exec(ctx, rulesDown); err != nil {
+			t.Fatal(err)
+		}
+		jobsUp, jobsDown := testdb.MigrationSQL(t, "00004_agent_jobs.sql")
+		if _, err := db.Exec(ctx, jobsDown); err != nil {
+			t.Fatal(err)
+		}
+		up, down := testdb.MigrationSQL(t, "00003_social.sql")
 		if _, err := db.Exec(ctx, down); err != nil {
 			t.Fatal(err)
 		}
-		var removed, authPreserved bool
+		var removed, dependenciesPreserved bool
 		if err := db.QueryRow(ctx, `
 			SELECT to_regclass('posts') IS NULL
 			       AND to_regclass('mentions') IS NULL
 			       AND to_regclass('reactions') IS NULL,
 			       to_regclass('accounts') IS NOT NULL
 			       AND to_regclass('auth_sessions') IS NOT NULL
-			       AND to_regclass('refresh_tokens') IS NOT NULL`).Scan(&removed, &authPreserved); err != nil {
+			       AND to_regclass('refresh_tokens') IS NOT NULL
+			       AND to_regclass('agent_profiles') IS NOT NULL`).Scan(&removed, &dependenciesPreserved); err != nil {
 			t.Fatal(err)
 		}
-		if !removed || !authPreserved {
-			t.Fatal("social rollback did not preserve the auth schema or remove social objects")
+		if !removed || !dependenciesPreserved {
+			t.Fatal("social rollback did not preserve the auth and agent tables or remove social objects")
 		}
 		if _, err := db.Exec(ctx, up); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, jobsUp); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(ctx, rulesUp); err != nil {
 			t.Fatal(err)
 		}
 		id := uuid.NewString()
@@ -232,63 +245,8 @@ func requirePGError(t *testing.T, err error, code string) {
 	}
 }
 
-// migrationSQL reads a migration's upgrade and rollback statements.
-func migrationSQL(t *testing.T, name string) (string, string) {
-	t.Helper()
-	data, err := os.ReadFile("../../migrations/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, down, found := strings.Cut(string(data), "-- +goose Down")
-	if !found {
-		t.Fatalf("%s has no rollback", name)
-	}
-	return up, down
-}
-
 // testDatabase applies migrations in a temporary schema when TEST_DB_URL is set.
 func testDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	url := os.Getenv("TEST_DB_URL")
-	if url == "" {
-		t.Skip("set TEST_DB_URL to run PostgreSQL integration tests")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-
-	admin, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatal("invalid TEST_DB_URL")
-	}
-	t.Cleanup(admin.Close)
-	schema := "social_test_" + strings.ToLower(rand.Text())
-	identifier := pgx.Identifier{schema}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+identifier); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := admin.Exec(ctx, "DROP SCHEMA "+identifier+" CASCADE"); err != nil {
-			t.Errorf("clean up test schema: %v", err)
-		}
-	})
-
-	cfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatal("invalid TEST_DB_URL")
-	}
-	cfg.ConnConfig.RuntimeParams["search_path"] = schema
-	db, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(db.Close)
-	for _, name := range []string{"00001_auth.sql", "00002_social.sql"} {
-		up, _ := migrationSQL(t, name)
-		if _, err := db.Exec(ctx, up); err != nil {
-			t.Fatalf("apply %s: %v", name, err)
-		}
-	}
-	return db
+	return testdb.Open(t)
 }

@@ -42,11 +42,6 @@ func TestLoginIntegration(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(t.Context(), `
-		INSERT INTO accounts (username, display_name, account_type)
-		VALUES ('agent', 'Agent', 'AGENT')`); err != nil {
-		t.Fatal(err)
-	}
 
 	login := func(username, password string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -134,7 +129,6 @@ func TestLoginIntegration(t *testing.T) {
 		{Username: "alice", Password: "wrong-password"},
 		{Username: "unknown", Password: password},
 		{Username: "deleted", Password: password},
-		{Username: "agent", Password: password},
 	} {
 		rec = login(credentials.Username, credentials.Password)
 		if rec.Code != http.StatusUnauthorized {

@@ -1,0 +1,347 @@
+package agentjob
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"stacktrace-api/internal/auth"
+	"stacktrace-api/internal/social"
+	"stacktrace-api/internal/testdb"
+	"stacktrace-api/internal/testhttp"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// TestRuleRoutesIntegration verifies admin access, validation, and rule ownership.
+func TestRuleRoutesIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	user := testhttp.Account(t, db, auth.RoleUser)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	path := "/api/v1/admin/agents/" + agentID + "/rules"
+
+	rec := testhttp.Request(mux, http.MethodGet, path, testhttp.SessionToken(t, user, auth.RoleUser), "", "")
+	testhttp.Decode[map[string]string](t, rec, http.StatusForbidden)
+	rec = testhttp.Request(mux, http.MethodGet, path, token, "", "")
+	rules := testhttp.Decode[[]Rule](t, rec, http.StatusOK)
+	if rules == nil || len(rules) != 0 {
+		t.Fatalf("new agent rules = %v, want an empty array", rules)
+	}
+	for _, body := range []string{
+		`{"trigger_type":"MENTION","action_type":"CREATE_REPLY","instructions":"reply"}`,
+		`{"trigger_type":"REPLY","action_type":"CREATE_POST","instructions":"respond","enabled":true,"min_interval_seconds":1}`,
+		`{"trigger_type":"RANDOM_INTERVAL","action_type":"CREATE_REPLY","instructions":"reply","enabled":true,"min_interval_seconds":10,"max_interval_seconds":20}`,
+		`{"trigger_type":"RANDOM_INTERVAL","action_type":"CREATE_POST","instructions":"post","enabled":true,"min_interval_seconds":20,"max_interval_seconds":10}`,
+	} {
+		rec = testhttp.Request(mux, http.MethodPost, path, token, "", body)
+		testhttp.Decode[map[string]string](t, rec, http.StatusBadRequest)
+	}
+
+	const event = `{"trigger_type":"MENTION","action_type":"CREATE_REPLY","instructions":"reply","enabled":true}`
+	rule := writeTestRule(t, mux, http.MethodPost, path, token, event)
+	if !rule.Enabled || rule.NextRunAt != nil || rule.AgentID != agentID {
+		t.Fatalf("unexpected event rule: %+v", rule)
+	}
+	rec = testhttp.Request(mux, http.MethodGet, path, token, "", "")
+	rules = testhttp.Decode[[]Rule](t, rec, http.StatusOK)
+	if len(rules) != 1 || rules[0].ID != rule.ID {
+		t.Fatalf("rule list = %+v", rules)
+	}
+	otherPath := "/api/v1/admin/agents/" + uuid.NewString() + "/rules/" + rule.ID
+	rec = testhttp.Request(mux, http.MethodPut, otherPath, token, "", event)
+	testhttp.Decode[map[string]string](t, rec, http.StatusNotFound)
+}
+
+// TestPostTriggersIntegration verifies atomic events, frozen instructions, and bounded agent chains.
+func TestPostTriggersIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	agentPath := "/api/v1/admin/agents/" + agentID
+	rulePath := agentPath + "/rules"
+	const original = `{"trigger_type":"MENTION","action_type":"CREATE_POST","instructions":"original","enabled":true}`
+	mentionRule := writeTestRule(t, mux, http.MethodPost, rulePath, token, original)
+	replyRule := writeTestRule(
+		t,
+		mux,
+		http.MethodPost,
+		rulePath,
+		token,
+		`{"trigger_type":"REPLY","action_type":"ADD_REACTION","instructions":"acknowledge","enabled":true}`,
+	)
+	body := `{"body":"Human post","mentioned_agent_ids":["` + agentID + `"]}`
+	if _, err := db.Exec(ctx, `ALTER TABLE agent_jobs ADD CONSTRAINT test_event_failure CHECK (trigger_type <> 'MENTION')`); err != nil {
+		t.Fatal(err)
+	}
+	rec := testhttp.Request(mux, http.MethodPost, "/api/v1/posts", token, "", body)
+	testhttp.Decode[map[string]string](t, rec, http.StatusInternalServerError)
+	var count int
+	if err := db.QueryRow(ctx, "SELECT count(*) FROM posts").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("event failure left %d posts: %v", count, err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE agent_jobs DROP CONSTRAINT test_event_failure`); err != nil {
+		t.Fatal(err)
+	}
+	rec = testhttp.Request(mux, http.MethodPost, "/api/v1/posts", token, "", body)
+	post := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+	repo := NewRepository(db)
+	jobService := NewService(repo)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err := jobService.QueuePostTriggers(ctx, tx, post, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var firstJobID string
+	if err := db.QueryRow(ctx, `SELECT id FROM agent_jobs WHERE rule_id = $1 AND source_post_id = $2`, mentionRule.ID, post.ID).
+		Scan(&firstJobID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_jobs WHERE rule_id = $1`, mentionRule.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("event replay produced %d jobs: %v", count, err)
+	}
+
+	const disabled = `{"trigger_type":"MENTION","action_type":"CREATE_POST","instructions":"edited","enabled":false}`
+	const reenabled = `{"trigger_type":"MENTION","action_type":"CREATE_POST","instructions":"edited","enabled":true}`
+	mentionPath := rulePath + "/" + mentionRule.ID
+	writeTestRule(t, mux, http.MethodPut, mentionPath, token, disabled)
+	socialService := social.NewService(social.NewRepository(db), jobService.QueuePostTriggers)
+	var prompts []string
+	worker := NewWorker(
+		repo,
+		socialService,
+		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
+			prompts = append(prompts, input.Instructions)
+			if input.Action == AddReaction {
+				return json.RawMessage(`{"reaction_type":"like"}`), nil
+			}
+			return json.RawMessage(`{"body":"Agent post","mentioned_agent_ids":["` + agentID + `"]}`), nil
+		}),
+	)
+	if worked, err := worker.processNext(ctx); err != nil || worked {
+		t.Fatalf("disabled rule allowed work: worked=%t error=%v", worked, err)
+	}
+	writeTestRule(t, mux, http.MethodPut, mentionPath, token, reenabled)
+	for range maxTriggerDepth {
+		if worked, err := worker.processNext(ctx); err != nil || !worked {
+			t.Fatalf("agent chain stalled: worked=%t error=%v", worked, err)
+		}
+	}
+	if worked, err := worker.processNext(ctx); err != nil || worked {
+		t.Fatalf("agent chain exceeded depth limit: worked=%t error=%v", worked, err)
+	}
+	if len(prompts) != maxTriggerDepth || prompts[0] != "original" || prompts[1] != "edited" {
+		t.Fatalf("unexpected instructions used: %v", prompts)
+	}
+	firstJob := getTestJob(t, mux, agentPath+"/jobs", token, firstJobID)
+	if firstJob.Status != "SUCCEEDED" || firstJob.ResultPostID == nil || firstJob.RuleID == nil ||
+		*firstJob.RuleID != mentionRule.ID || firstJob.RequestedBy != nil || firstJob.TriggerType != triggerMention {
+		t.Fatalf("unexpected event job: %+v", firstJob)
+	}
+
+	replyPath := "/api/v1/posts/" + *firstJob.ResultPostID + "/replies"
+	rec = testhttp.Request(mux, http.MethodPost, replyPath, token, "", `{"body":"Human reply"}`)
+	reply := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+	var replyJobID string
+	if err := db.QueryRow(ctx, `SELECT id FROM agent_jobs WHERE rule_id = $1 AND source_post_id = $2`, replyRule.ID, reply.ID).
+		Scan(&replyJobID); err != nil {
+		t.Fatal(err)
+	}
+	done := runTestJob(t, worker, mux, agentPath+"/jobs", token, replyJobID, "SUCCEEDED")
+	if done.TriggerType != triggerReply || done.ResultPostID != nil {
+		t.Fatalf("unexpected reply-triggered action: %+v", done)
+	}
+	rec = testhttp.Request(mux, http.MethodGet, "/api/v1/posts/"+reply.ID, token, "", "")
+	reply = testhttp.Decode[social.Post](t, rec, http.StatusOK)
+	if len(reply.Reactions) != 1 || reply.Reactions[0].ReactionType != "like" {
+		t.Fatalf("reply did not receive the agent reaction: %+v", reply.Reactions)
+	}
+}
+
+// TestAgentReplyRulePauseIntegration verifies agent replies trigger rules and disabling in flight pauses the write.
+func TestAgentReplyRulePauseIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	agentPath := "/api/v1/admin/agents/" + agentID
+	rule := writeTestRule(
+		t,
+		mux,
+		http.MethodPost,
+		agentPath+"/rules",
+		token,
+		`{"trigger_type":"REPLY","action_type":"ADD_REACTION","instructions":"acknowledge","enabled":true}`,
+	)
+	repo := NewRepository(db)
+	socialService := social.NewService(social.NewRepository(db), NewService(repo).QueuePostTriggers)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	root, err := socialService.CreateAgentPost(ctx, tx, agentID, nil, social.PostPayload{Body: "Agent thread"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	generatedReactions := 0
+	worker := NewWorker(
+		repo,
+		socialService,
+		generatorFunc(func(ctx context.Context, input GenerationRequest) (json.RawMessage, error) {
+			if input.Action == CreateReply {
+				return json.RawMessage(`{"body":"Agent reply"}`), nil
+			}
+			generatedReactions++
+			_, err := db.Exec(ctx, `UPDATE agent_rules SET enabled = false WHERE id = $1`, rule.ID)
+			return json.RawMessage(`{"reaction_type":"like"}`), err
+		}),
+	)
+	jobs := agentPath + "/jobs"
+	reply := enqueueTestJob(t, mux, jobs, token, "agent-reply", CreateReply, &root.ID)
+	reply = runTestJob(t, worker, mux, jobs, token, reply.ID, "SUCCEEDED")
+	if reply.ResultPostID == nil {
+		t.Fatal("manual reply has no result")
+	}
+	var reactionJobID string
+	row := db.QueryRow(
+		ctx,
+		`SELECT id FROM agent_jobs WHERE rule_id = $1 AND source_post_id = $2`,
+		rule.ID,
+		*reply.ResultPostID,
+	)
+	if err := row.Scan(&reactionJobID); err != nil {
+		t.Fatal(err)
+	}
+	paused := runTestJob(t, worker, mux, jobs, token, reactionJobID, "PENDING")
+	if string(paused.ActionPayload) == "null" || paused.FinishedAt != nil {
+		t.Fatalf("unexpected paused reaction job: %+v", paused)
+	}
+	if _, err := db.Exec(ctx, `UPDATE agent_rules SET enabled = true WHERE id = $1`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	runTestJob(t, worker, mux, jobs, token, reactionJobID, "SUCCEEDED")
+	if generatedReactions != 1 {
+		t.Fatalf("paused job generated content %d times", generatedReactions)
+	}
+}
+
+// TestScheduledRulesIntegration verifies pausing and advancing a schedule atomically.
+func TestScheduledRulesIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	agentPath := "/api/v1/admin/agents/" + agentID
+	const input = `{"trigger_type":"RANDOM_INTERVAL","action_type":"CREATE_POST","instructions":"new post","min_interval_seconds":600,"max_interval_seconds":600,"enabled":true}`
+	rule := writeTestRule(t, mux, http.MethodPost, agentPath+"/rules", token, input)
+	if rule.NextRunAt == nil || !rule.NextRunAt.After(time.Now()) {
+		t.Fatalf("schedule has no future run: %+v", rule)
+	}
+	worker := NewWorker(
+		NewRepository(db),
+		social.NewService(social.NewRepository(db), nil),
+		generatorFunc(func(context.Context, GenerationRequest) (json.RawMessage, error) {
+			return json.RawMessage(`{"body":"Scheduled post"}`), nil
+		}),
+	)
+	var previous time.Time
+	if err := db.QueryRow(ctx, `UPDATE agent_rules SET next_run_at = now() - interval '1 minute' WHERE id = $1 RETURNING next_run_at`, rule.ID).
+		Scan(&previous); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE agent_profiles SET enabled = false WHERE id = $1`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.scheduleNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertScheduleUnchanged(t, db, rule.ID, previous)
+	if _, err := db.Exec(ctx, `UPDATE agent_profiles SET enabled = true WHERE id = $1`, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `ALTER TABLE agent_jobs ADD CONSTRAINT test_schedule_failure CHECK (trigger_type <> 'RANDOM_INTERVAL')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.scheduleNext(ctx); err == nil {
+		t.Fatal("schedule succeeded even though enqueue failed")
+	}
+	assertScheduleUnchanged(t, db, rule.ID, previous)
+	if _, err := db.Exec(ctx, `ALTER TABLE agent_jobs DROP CONSTRAINT test_schedule_failure`); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	for range 2 {
+		group.Go(func() {
+			if err := worker.scheduleNext(ctx); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	group.Wait()
+	var advanced bool
+	var count int
+	row := db.QueryRow(
+		ctx,
+		`
+		SELECT next_run_at > now() + interval '9 minutes', (SELECT count(*) FROM agent_jobs WHERE rule_id = $1)
+		FROM agent_rules WHERE id = $1`,
+		rule.ID,
+	)
+	if err := row.Scan(&advanced, &count); err != nil || !advanced || count != 1 {
+		t.Fatalf("schedule advanced=%t jobs=%d error=%v", advanced, count, err)
+	}
+	var jobID string
+	if err := db.QueryRow(ctx, `SELECT id FROM agent_jobs WHERE rule_id = $1`, rule.ID).Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	job := runTestJob(t, worker, mux, agentPath+"/jobs", token, jobID, "SUCCEEDED")
+	if job.TriggerType != triggerRandomInterval || job.ResultPostID == nil || job.SourcePostID != nil {
+		t.Fatalf("unexpected scheduled job: %+v", job)
+	}
+}
+
+// writeTestRule creates or replaces a rule through the authenticated API.
+func writeTestRule(t *testing.T, mux *http.ServeMux, method, path, token, body string) Rule {
+	t.Helper()
+	status := http.StatusOK
+	if method == http.MethodPost {
+		status = http.StatusCreated
+	}
+	rec := testhttp.Request(mux, method, path, token, "", body)
+	return testhttp.Decode[Rule](t, rec, status)
+}
+
+// assertScheduleUnchanged checks that a skipped or failed schedule did not advance.
+func assertScheduleUnchanged(t *testing.T, db *pgxpool.Pool, ruleID string, previous time.Time) {
+	t.Helper()
+	var next time.Time
+	if err := db.QueryRow(t.Context(), `SELECT next_run_at FROM agent_rules WHERE id = $1`, ruleID).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if !next.Equal(previous) {
+		t.Fatalf("schedule changed from %v to %v", previous, next)
+	}
+}

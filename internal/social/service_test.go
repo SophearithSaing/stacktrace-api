@@ -26,11 +26,11 @@ func TestCreatePostInvalid(t *testing.T) {
 		{"too many mentions", PostPayload{Body: "Hello", MentionedAccountIDs: make([]string, 21)}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewService(nil).createPost(t.Context(), id, tt.payload)
+			_, err := NewService(nil, nil).createPost(t.Context(), id, tt.payload)
 			if !errors.Is(err, ErrInvalidPost) {
 				t.Fatalf("error = %v, want invalid post", err)
 			}
-			_, err = NewService(nil).createReply(t.Context(), id, id, tt.payload)
+			_, err = NewService(nil, nil).createReply(t.Context(), id, id, tt.payload)
 			if !errors.Is(err, ErrInvalidPost) {
 				t.Fatalf("reply error = %v, want invalid post", err)
 			}
@@ -40,7 +40,7 @@ func TestCreatePostInvalid(t *testing.T) {
 
 // TestReplyInvalidParent checks that reply writes and reads reject malformed parent IDs.
 func TestReplyInvalidParent(t *testing.T) {
-	service := NewService(nil)
+	service := NewService(nil, nil)
 	_, err := service.createReply(t.Context(), uuid.NewString(), "invalid", PostPayload{Body: "Hello"})
 	if !errors.Is(err, ErrInvalidPost) {
 		t.Fatalf("create error = %v, want invalid post", err)
@@ -53,7 +53,7 @@ func TestReplyInvalidParent(t *testing.T) {
 
 // TestGetPostInvalidID checks that malformed IDs are rejected before database access.
 func TestGetPostInvalidID(t *testing.T) {
-	if _, err := NewService(nil).getPost(t.Context(), uuid.NewString(), "invalid"); !errors.Is(err, ErrInvalidPost) {
+	if _, err := NewService(nil, nil).getPost(t.Context(), uuid.NewString(), "invalid"); !errors.Is(err, ErrInvalidPost) {
 		t.Fatalf("error = %v, want invalid post", err)
 	}
 }
@@ -67,7 +67,7 @@ func TestReactionValidation(t *testing.T) {
 			t.Errorf("valid reaction %q returned %q, %v", reactionType, canonical, err)
 		}
 	}
-	service := NewService(nil)
+	service := NewService(nil, nil)
 	for _, reactionType := range []string{"", " \t\u2003", strings.Repeat("界", 33), "a\x00", string([]byte{0xff})} {
 		for _, err := range []error{
 			service.addReaction(t.Context(), id, id, reactionType),

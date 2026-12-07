@@ -32,14 +32,6 @@ type TokenResponse struct {
 	RefreshExpiresIn int64  `json:"refresh_expires_in"`
 }
 
-// AccountType identifies a human or agent account.
-type AccountType string
-
-const (
-	AccountTypeHuman AccountType = "HUMAN"
-	AccountTypeAgent AccountType = "AGENT"
-)
-
 // Role defines an account's authorization level.
 type Role string
 
@@ -48,17 +40,16 @@ const (
 	RoleAdmin Role = "ADMIN"
 )
 
-// Account represents a human or agent account.
+// Account represents a human account.
 type Account struct {
-	ID           string      `json:"id"`
-	Username     string      `json:"username"`
-	DisplayName  string      `json:"display_name"`
-	PasswordHash *string     `json:"-"`
-	AccountType  AccountType `json:"account_type"`
-	Role         Role        `json:"role"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
-	DeletedAt    *time.Time  `json:"deleted_at"`
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	DisplayName  string     `json:"display_name"`
+	PasswordHash string     `json:"-"`
+	Role         Role       `json:"role"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	DeletedAt    *time.Time `json:"deleted_at"`
 }
 
 // Session represents a login session belonging to a human account.

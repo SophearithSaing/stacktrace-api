@@ -58,6 +58,7 @@ func TestLoadValues(t *testing.T) {
 		JWTAccessExpiresIn:  15 * time.Minute,
 		JWTRefreshExpiresIn: 168 * time.Hour,
 		TogetherAPIKey:      "test-api-key",
+		TogetherModel:       "test-model",
 	}
 	if got != want {
 		t.Error("configuration does not match environment values")
@@ -78,6 +79,8 @@ func TestLoadOverrides(t *testing.T) {
 		"JWT_ACCESS_EXPIRES_IN":  "30m",
 		"JWT_REFRESH_EXPIRES_IN": "24h",
 		"TOGETHER_API_KEY":       "custom-key",
+		"TOGETHER_MODEL":         "custom-model",
+		"ADMIN_PASSWORD":         "custom-admin-password",
 	} {
 		t.Setenv(name, value)
 	}
@@ -96,6 +99,8 @@ func TestLoadOverrides(t *testing.T) {
 		JWTAccessExpiresIn:  30 * time.Minute,
 		JWTRefreshExpiresIn: 24 * time.Hour,
 		TogetherAPIKey:      "custom-key",
+		TogetherModel:       "custom-model",
+		AdminPassword:       "custom-admin-password",
 	}
 	if got != want {
 		t.Error("configuration does not match environment overrides")
@@ -137,7 +142,7 @@ func TestLoadRequired(t *testing.T) {
 	for _, name := range []string{
 		"APP_ENV", "PORT", "CLIENT_URL", "DB_URL", "JWT_SECRET",
 		"JWT_ISSUER", "JWT_AUDIENCE", "JWT_ACCESS_EXPIRES_IN",
-		"JWT_REFRESH_EXPIRES_IN", "TOGETHER_API_KEY",
+		"JWT_REFRESH_EXPIRES_IN", "TOGETHER_API_KEY", "TOGETHER_MODEL",
 	} {
 		for _, state := range []string{"missing", "empty", "whitespace"} {
 			t.Run(name+"/"+state, func(t *testing.T) {
@@ -178,4 +183,6 @@ func setTestEnv(t *testing.T) {
 	t.Setenv("DB_URL", "postgresql://localhost:5432/test")
 	t.Setenv("JWT_SECRET", "test-secret")
 	t.Setenv("TOGETHER_API_KEY", "test-api-key")
+	t.Setenv("TOGETHER_MODEL", "test-model")
+	t.Setenv("ADMIN_PASSWORD", "")
 }

@@ -2,6 +2,9 @@
 
 ## Start
 
+On a fresh database, set `ADMIN_PASSWORD` in `.env`. Migrations run on startup.
+Use a direct PostgreSQL connection for `DB_URL`.
+
 ```sh
 docker compose up -d
 ```
@@ -18,22 +21,35 @@ docker compose up --build -d
 docker compose down
 ```
 
+## Reset
+
+Delete all local database data, then follow **Start**:
+
+```sh
+docker compose down --volumes
+```
+
 ## Migrations
+
+Run manual migrations before starting the API.
 
 Status:
 
 ```sh
-docker compose exec app sh -c 'goose -dir /app/migrations postgres "$DB_URL" status'
+docker compose run --rm --entrypoint sh app -c \
+  'goose -dir /app/migrations postgres "$DB_URL" status'
 ```
 
 Apply:
 
 ```sh
-docker compose exec app sh -c 'goose -dir /app/migrations postgres "$DB_URL" up'
+docker compose run --rm --build --entrypoint sh app -c \
+  'goose -dir /app/migrations postgres "$DB_URL" up'
 ```
 
 Rollback:
 
 ```sh
-docker compose exec app sh -c 'goose -dir /app/migrations postgres "$DB_URL" down'
+docker compose run --rm --entrypoint sh app -c \
+  'goose -dir /app/migrations postgres "$DB_URL" down'
 ```

@@ -27,11 +27,11 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
-// findLoginAccount returns credentials only for an active human account.
+// findLoginAccount returns credentials only for an active account.
 func (r *Repository) findLoginAccount(ctx context.Context, username string) (Account, error) {
 	const query = `
 		SELECT id, password_hash, role FROM accounts
-		WHERE lower(username) = lower($1) AND deleted_at IS NULL AND account_type = 'HUMAN'`
+		WHERE lower(username) = lower($1) AND deleted_at IS NULL`
 	var account Account
 	err := r.db.QueryRow(ctx, query, username).Scan(&account.ID, &account.PasswordHash, &account.Role)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -71,19 +71,34 @@ func (r *Repository) createSession(ctx context.Context, session Session, refresh
 	return nil
 }
 
-// createAccount inserts a human USER account and returns its public fields.
+// createAccount inserts a regular user account.
 func (r *Repository) createAccount(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
+	return r.insertAccount(ctx, username, displayName, passwordHash, RoleUser)
+}
+
+// createAdmin inserts an admin account.
+func (r *Repository) createAdmin(ctx context.Context, username, displayName, passwordHash string) (Account, error) {
+	return r.insertAccount(ctx, username, displayName, passwordHash, RoleAdmin)
+}
+
+// insertAccount writes an account with the role selected by the repository method.
+func (r *Repository) insertAccount(ctx context.Context, username, displayName, passwordHash string, role Role) (Account, error) {
 	const query = `
-		INSERT INTO accounts (username, display_name, password_hash, account_type, role)
-		VALUES ($1, $2, $3, 'HUMAN', 'USER')
-		RETURNING id, username, display_name, account_type, role,
+		INSERT INTO accounts (username, display_name, password_hash, role)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, username, display_name, role,
 		          created_at, updated_at, deleted_at`
 
 	var account Account
-	err := r.db.QueryRow(ctx, query, username, displayName, passwordHash).Scan(
-		&account.ID, &account.Username, &account.DisplayName,
-		&account.AccountType, &account.Role,
-		&account.CreatedAt, &account.UpdatedAt, &account.DeletedAt,
+	row := r.db.QueryRow(ctx, query, username, displayName, passwordHash, role)
+	err := row.Scan(
+		&account.ID,
+		&account.Username,
+		&account.DisplayName,
+		&account.Role,
+		&account.CreatedAt,
+		&account.UpdatedAt,
+		&account.DeletedAt,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -98,12 +113,12 @@ func (r *Repository) createAccount(ctx context.Context, username, displayName, p
 // findAccountByID returns an active account without reading its password hash.
 func (r *Repository) findAccountByID(ctx context.Context, accountID string) (Account, error) {
 	const query = `
-		SELECT id, username, display_name, account_type, role, created_at, updated_at, deleted_at
+		SELECT id, username, display_name, role, created_at, updated_at, deleted_at
 		FROM accounts WHERE id = $1 AND deleted_at IS NULL`
 	var account Account
 	err := r.db.QueryRow(ctx, query, accountID).Scan(
-		&account.ID, &account.Username, &account.DisplayName,
-		&account.AccountType, &account.Role, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt)
+		&account.ID, &account.Username, &account.DisplayName, &account.Role,
+		&account.CreatedAt, &account.UpdatedAt, &account.DeletedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrAccountNotFound
 	}
@@ -113,12 +128,22 @@ func (r *Repository) findAccountByID(ctx context.Context, accountID string) (Acc
 	return account, nil
 }
 
+// hasAccounts reports whether the database has any account records.
+func (r *Repository) hasAccounts(ctx context.Context) (bool, error) {
+	row := r.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM accounts)")
+	var exists bool
+	if err := row.Scan(&exists); err != nil {
+		return false, fmt.Errorf("check for existing accounts: %w", err)
+	}
+	return exists, nil
+}
+
 // findRefreshSession returns an active session and the account's current role.
 func (r *Repository) findRefreshSession(ctx context.Context, sessionID, accountID string) (Session, Role, error) {
 	const query = `
 		SELECT s.id, s.account_id, s.expires_at, a.role
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.id = $1 AND a.id = $2 AND a.account_type = 'HUMAN'
+		WHERE s.id = $1 AND a.id = $2
 		  AND a.deleted_at IS NULL AND s.revoked_at IS NULL AND s.expires_at > now()`
 	var session Session
 	var role Role
@@ -143,8 +168,7 @@ func (r *Repository) rotateRefreshToken(ctx context.Context, accountID, tokenID,
 	const sessionQuery = `
 		SELECT s.revoked_at, s.expires_at
 		FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-		WHERE s.id = $1 AND a.id = $2
-		  AND a.deleted_at IS NULL AND a.account_type = 'HUMAN'
+		WHERE s.id = $1 AND a.id = $2 AND a.deleted_at IS NULL
 		FOR UPDATE OF s`
 	var consumedAt, tokenRevokedAt, sessionRevokedAt *time.Time
 	var tokenExpiry, sessionExpiry time.Time

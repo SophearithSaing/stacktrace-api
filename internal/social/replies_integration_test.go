@@ -18,10 +18,10 @@ import (
 // TestCreateAndReadRepliesIntegration checks nested replies, mentions, authentication, and read isolation.
 func TestCreateAndReadRepliesIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	replyAuthor := socialTestAccount(t, db, "HUMAN")
-	agent := socialTestAccount(t, db, "AGENT")
-	service := NewService(NewRepository(db))
+	author := socialTestAccount(t, db)
+	replyAuthor := socialTestAccount(t, db)
+	agent := socialTestAgent(t, db, author)
+	service := NewService(NewRepository(db), nil)
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
@@ -35,21 +35,20 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 		t.Fatal("a post without replies must return an empty array and null cursor")
 	}
 
-	payload := PostPayload{Body: "  Reply, 世界!\n", MentionedAccountIDs: []string{strings.ToUpper(author), agent}}
+	payload := PostPayload{Body: "  Reply, 世界!\n", MentionedAccountIDs: []string{strings.ToUpper(author)}, MentionedAgentIDs: []string{agent}}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rec = postRequest(mux, http.MethodPost, path, token, string(data))
 	reply := decodePostResponse[Post](t, rec, http.StatusCreated)
-	mentions := []string{author, agent}
-	sort.Strings(mentions)
 	if _, err := uuid.Parse(reply.ID); err != nil {
 		t.Fatal("reply ID is not a UUID")
 	}
 	if reply.ID == root.ID || reply.ParentPostID == nil || *reply.ParentPostID != root.ID ||
 		reply.RootPostID != root.ID || reply.AuthorID != replyAuthor || reply.Body == nil ||
-		*reply.Body != payload.Body || !reflect.DeepEqual(reply.MentionedAccountIDs, mentions) ||
+		*reply.Body != payload.Body || !reflect.DeepEqual(reply.MentionedAccountIDs, []string{author}) ||
+		!reflect.DeepEqual(reply.MentionedAgentIDs, []string{agent}) ||
 		reply.CreatedAt.IsZero() || !reply.CreatedAt.Equal(reply.UpdatedAt) {
 		t.Fatalf("unexpected reply: %+v", reply)
 	}
@@ -103,7 +102,7 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 	})
 
 	t.Run("invalid mentions", func(t *testing.T) {
-		deleted := socialTestAccount(t, db, "HUMAN")
+		deleted := socialTestAccount(t, db)
 		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 			t.Fatal(err)
 		}
@@ -121,12 +120,11 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 	})
 
 	t.Run("unavailable authors", func(t *testing.T) {
-		deleted := socialTestAccount(t, db, "HUMAN")
-		deletedAgent := socialTestAccount(t, db, "AGENT")
-		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = ANY($1::uuid[])", []string{deleted, deletedAgent}); err != nil {
+		deleted := socialTestAccount(t, db)
+		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []string{deleted, deletedAgent, uuid.NewString()} {
+		for _, id := range []string{deleted, agent, uuid.NewString()} {
 			rec := postRequest(mux, http.MethodPost, path, postTestToken(t, id), `{"body":"Hello"}`)
 			result := decodePostResponse[map[string]string](t, rec, http.StatusForbidden)
 			if result["code"] != "ACCOUNT_UNAVAILABLE" {
@@ -148,13 +146,13 @@ func TestCreateAndReadRepliesIntegration(t *testing.T) {
 // TestReplyPaginationIntegration checks chronological ordering, timestamp ties, and direct-parent isolation.
 func TestReplyPaginationIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	repo := NewRepository(db)
-	root, err := repo.createRootPost(t.Context(), author, "Root", nil)
+	author := socialTestAccount(t, db)
+	service := NewService(NewRepository(db), nil)
+	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherRoot, err := repo.createRootPost(t.Context(), author, "Other root", nil)
+	otherRoot, err := service.createPost(t.Context(), author, PostPayload{Body: "Other root"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,10 +173,10 @@ func TestReplyPaginationIntegration(t *testing.T) {
 		}
 		want = append(want, id)
 	}
-	if _, err := repo.createReply(t.Context(), author, otherRoot.ID, "Other conversation", nil); err != nil {
+	if _, err := service.createReply(t.Context(), author, otherRoot.ID, PostPayload{Body: "Other conversation"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.createReply(t.Context(), author, want[1], "Nested child", nil); err != nil {
+	if _, err := service.createReply(t.Context(), author, want[1], PostPayload{Body: "Nested child"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,10 +208,10 @@ func TestReplyPaginationIntegration(t *testing.T) {
 // TestReplyCreationAtomicityIntegration checks missing parents and rollback after a partial mention write.
 func TestReplyCreationAtomicityIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	mentions := []string{socialTestAccount(t, db, "HUMAN"), socialTestAccount(t, db, "AGENT")}
-	sort.Strings(mentions)
-	service := NewService(NewRepository(db))
+	author := socialTestAccount(t, db)
+	agent := socialTestAgent(t, db, author)
+	payload := PostPayload{Body: "Hello", MentionedAccountIDs: []string{author}, MentionedAgentIDs: []string{agent}}
+	service := NewService(NewRepository(db), nil)
 	root, err := service.createPost(t.Context(), author, PostPayload{Body: "Root"})
 	if err != nil {
 		t.Fatal(err)
@@ -224,10 +222,10 @@ func TestReplyCreationAtomicityIntegration(t *testing.T) {
 	}
 	if _, err := db.Exec(t.Context(), fmt.Sprintf(`
 		ALTER TABLE mentions ADD CONSTRAINT reject_test_mention
-		CHECK (mentioned_account_id <> '%s'::uuid)`, mentions[1])); err != nil {
+		CHECK (mentioned_agent_id <> '%s'::uuid)`, agent)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.createReply(t.Context(), author, root.ID, PostPayload{Body: "Hello", MentionedAccountIDs: mentions})
+	_, err = service.createReply(t.Context(), author, root.ID, payload)
 	requirePGError(t, err, "23514")
 	var postCount, mentionCount int
 	if err := db.QueryRow(t.Context(), `
@@ -240,7 +238,7 @@ func TestReplyCreationAtomicityIntegration(t *testing.T) {
 	if _, err := db.Exec(t.Context(), "ALTER TABLE mentions DROP CONSTRAINT reject_test_mention"); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := service.createReply(t.Context(), author, root.ID, PostPayload{Body: "Hello", MentionedAccountIDs: mentions})
+	reply, err := service.createReply(t.Context(), author, root.ID, payload)
 	if err != nil {
 		t.Fatal(err)
 	}

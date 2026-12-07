@@ -49,7 +49,7 @@ func (s *Service) register(ctx context.Context, payload RegisterPayload) (Accoun
 	if length := utf8.RuneCountInString(displayName); length < 1 || length > 50 {
 		return Account{}, fmt.Errorf("%w: display_name must contain 1–50 characters", ErrInvalidRegistration)
 	}
-	if length := utf8.RuneCountInString(payload.Password); length < 8 || length > 24 {
+	if !validPasswordLength(payload.Password) {
 		return Account{}, fmt.Errorf("%w: password must contain 8–24 characters", ErrInvalidRegistration)
 	}
 
@@ -57,12 +57,37 @@ func (s *Service) register(ctx context.Context, payload RegisterPayload) (Accoun
 	return s.repo.createAccount(ctx, strings.ToLower(payload.Username), displayName, hash)
 }
 
+// BootstrapAdmin creates the first admin if the accounts table is empty.
+func (s *Service) BootstrapAdmin(ctx context.Context, password string) error {
+	hasAccounts, err := s.repo.hasAccounts(ctx)
+	if err != nil || hasAccounts {
+		return err
+	}
+	if strings.TrimSpace(password) == "" {
+		return errors.New("ADMIN_PASSWORD is required when the accounts table is empty")
+	}
+	if !validPasswordLength(password) {
+		return errors.New("ADMIN_PASSWORD must contain 8–24 characters")
+	}
+	_, err = s.repo.createAdmin(ctx, "admin", "Admin", hashPassword(password))
+	if errors.Is(err, ErrUsernameTaken) {
+		return nil
+	}
+	return err
+}
+
+// validPasswordLength checks the password length used by registration and login.
+func validPasswordLength(password string) bool {
+	length := utf8.RuneCountInString(password)
+	return length >= 8 && length <= 24
+}
+
 // login verifies human credentials and persists a session before returning tokens.
 func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ipAddress string) (TokenResponse, error) {
 	if !usernamePattern.MatchString(payload.Username) {
 		return TokenResponse{}, fmt.Errorf("%w: username must contain 3–32 letters, digits, or underscores", ErrInvalidLogin)
 	}
-	if length := utf8.RuneCountInString(payload.Password); length < 8 || length > 24 {
+	if !validPasswordLength(payload.Password) {
 		return TokenResponse{}, fmt.Errorf("%w: password must contain 8–24 characters", ErrInvalidLogin)
 	}
 
@@ -75,10 +100,7 @@ func (s *Service) login(ctx context.Context, payload LoginPayload, userAgent, ip
 	if err != nil {
 		return TokenResponse{}, err
 	}
-	if account.PasswordHash == nil {
-		return TokenResponse{}, ErrInvalidCredentials
-	}
-	matches, err := verifyPassword(payload.Password, *account.PasswordHash)
+	matches, err := verifyPassword(payload.Password, account.PasswordHash)
 	if err != nil {
 		return TokenResponse{}, fmt.Errorf("verify password: %w", err)
 	}

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -16,19 +15,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// socialTestAccount inserts a human or agent account for integration tests.
-func socialTestAccount(t *testing.T, db *pgxpool.Pool, accountType string) string {
+// socialTestAccount inserts an account for integration tests.
+func socialTestAccount(t *testing.T, db *pgxpool.Pool) string {
 	t.Helper()
 	id := uuid.NewString()
 	username := "test_" + strings.ReplaceAll(id, "-", "")[:16]
-	var hash *string
-	if accountType == "HUMAN" {
-		value := "test-only-hash"
-		hash = &value
-	}
 	if _, err := db.Exec(t.Context(), `
-		INSERT INTO accounts (id, username, display_name, password_hash, account_type)
-		VALUES ($1, $2, 'Test account', $3, $4)`, id, username, hash, accountType); err != nil {
+		INSERT INTO accounts (id, username, display_name, password_hash)
+		VALUES ($1, $2, 'Test account', 'test-only-hash')`, id, username); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// socialTestAgent inserts a standalone agent.
+func socialTestAgent(t *testing.T, db *pgxpool.Pool, manager string) string {
+	t.Helper()
+	id := uuid.NewString()
+	username := "agent_" + strings.ReplaceAll(id, "-", "")[:16]
+	if _, err := db.Exec(t.Context(), `
+		INSERT INTO agent_profiles (id, username, display_name, managed_by, tech_subject, persona_prompt)
+		VALUES ($1, $2, 'Test agent', $3, 'Go', 'Talk about Go')`, id, username, manager); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -37,11 +44,13 @@ func socialTestAccount(t *testing.T, db *pgxpool.Pool, accountType string) strin
 // TestCreateAndReadPostsIntegration exercises authenticated creation, reads, and tombstones.
 func TestCreateAndReadPostsIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	human := socialTestAccount(t, db, "HUMAN")
-	agent := socialTestAccount(t, db, "AGENT")
+	author := socialTestAccount(t, db)
+	human := socialTestAccount(t, db)
+	agent := socialTestAgent(t, db, author)
 	mux, token := postTestMux(db), postTestToken(t, author)
-	payload := PostPayload{Body: "  Hello, 世界!\n", MentionedAccountIDs: []string{strings.ToUpper(human), agent}}
+	payload := PostPayload{
+		Body: "  Hello, 世界!\n", MentionedAccountIDs: []string{strings.ToUpper(human)}, MentionedAgentIDs: []string{strings.ToUpper(agent)},
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -51,10 +60,10 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 	if _, err := uuid.Parse(post.ID); err != nil {
 		t.Fatal("post ID is not a UUID")
 	}
-	wantMentions := []string{human, agent}
-	sort.Strings(wantMentions)
 	if post.RootPostID != post.ID || post.ParentPostID != nil || post.AuthorID != author ||
-		post.Body == nil || *post.Body != payload.Body || !reflect.DeepEqual(post.MentionedAccountIDs, wantMentions) ||
+		post.AuthorAccountID == nil || *post.AuthorAccountID != author || post.AuthorAgentID != nil ||
+		post.Body == nil || *post.Body != payload.Body || !reflect.DeepEqual(post.MentionedAccountIDs, []string{human}) ||
+		!reflect.DeepEqual(post.MentionedAgentIDs, []string{agent}) ||
 		post.CreatedAt.IsZero() || !post.CreatedAt.Equal(post.UpdatedAt) || post.DeletedAt != nil || post.LockedAt != nil {
 		t.Fatalf("unexpected root post: %+v", post)
 	}
@@ -85,7 +94,7 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 	})
 
 	t.Run("invalid mentioned accounts", func(t *testing.T) {
-		deleted := socialTestAccount(t, db, "HUMAN")
+		deleted := socialTestAccount(t, db)
 		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 			t.Fatal(err)
 		}
@@ -116,6 +125,7 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 		rec := postRequest(mux, http.MethodGet, "/api/v1/posts/"+post.ID, token, "")
 		deleted := decodePostResponse[Post](t, rec, http.StatusOK)
 		if deleted.Body != nil || deleted.MentionedAccountIDs == nil || len(deleted.MentionedAccountIDs) != 0 ||
+			deleted.MentionedAgentIDs == nil || len(deleted.MentionedAgentIDs) != 0 ||
 			deleted.DeletedAt == nil || deleted.LockedAt == nil || deleted.RootPostID != post.ID || deleted.AuthorID != author {
 			t.Fatalf("unexpected tombstone: %+v", deleted)
 		}
@@ -146,12 +156,11 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 	})
 
 	t.Run("unavailable authors", func(t *testing.T) {
-		deletedAuthor := socialTestAccount(t, db, "HUMAN")
-		deletedAgent := socialTestAccount(t, db, "AGENT")
-		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = ANY($1::uuid[])", []string{deletedAuthor, deletedAgent}); err != nil {
+		deletedAuthor := socialTestAccount(t, db)
+		if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deletedAuthor); err != nil {
 			t.Fatal(err)
 		}
-		for _, id := range []string{deletedAuthor, deletedAgent, uuid.NewString()} {
+		for _, id := range []string{deletedAuthor, agent, uuid.NewString()} {
 			rec := postRequest(mux, http.MethodPost, "/api/v1/posts", postTestToken(t, id), `{"body":"Hello"}`)
 			result := decodePostResponse[map[string]string](t, rec, http.StatusForbidden)
 			if result["code"] != "ACCOUNT_UNAVAILABLE" {
@@ -181,7 +190,7 @@ func TestCreateAndReadPostsIntegration(t *testing.T) {
 // TestPostPaginationIntegration checks ordering, exclusions, and deleted cursor anchors.
 func TestPostPaginationIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
+	author := socialTestAccount(t, db)
 	mux, token := postTestMux(db), postTestToken(t, author)
 	rec := postRequest(mux, http.MethodGet, "/api/v1/posts", token, "")
 	empty := decodePostResponse[PostPage](t, rec, http.StatusOK)
@@ -240,13 +249,13 @@ func TestPostPaginationIntegration(t *testing.T) {
 // TestPostCreationAtomicityIntegration checks that mention failures leave no partial writes.
 func TestPostCreationAtomicityIntegration(t *testing.T) {
 	db := testDatabase(t)
-	author := socialTestAccount(t, db, "HUMAN")
-	mentioned := socialTestAccount(t, db, "HUMAN")
-	deleted := socialTestAccount(t, db, "HUMAN")
+	author := socialTestAccount(t, db)
+	mentioned := socialTestAccount(t, db)
+	deleted := socialTestAccount(t, db)
 	if _, err := db.Exec(t.Context(), "UPDATE accounts SET deleted_at = now() WHERE id = $1", deleted); err != nil {
 		t.Fatal(err)
 	}
-	service := NewService(NewRepository(db))
+	service := NewService(NewRepository(db), nil)
 	for _, id := range []string{uuid.NewString(), deleted} {
 		_, err := service.createPost(t.Context(), author, PostPayload{Body: "Hello", MentionedAccountIDs: []string{id}})
 		if !errors.Is(err, ErrInvalidMentions) {

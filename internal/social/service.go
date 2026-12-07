@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // ErrInvalidPost indicates invalid post content or identifiers.
@@ -19,21 +20,25 @@ var ErrInvalidReaction = errors.New("reaction type must contain 1–32 character
 
 // Service manages social interactions.
 type Service struct {
-	repo *Repository
+	repo          *Repository
+	onPostCreated func(context.Context, pgx.Tx, Post, int) error
 }
 
-// NewService creates a social service with its repository.
-func NewService(repo *Repository) *Service {
-	return &Service{repo: repo}
+// NewService creates a social service with an optional in-transaction post callback.
+func NewService(
+	repo *Repository,
+	onPostCreated func(context.Context, pgx.Tx, Post, int) error,
+) *Service {
+	return &Service{repo: repo, onPostCreated: onPostCreated}
 }
 
 // createPost validates content without changing its formatting.
 func (s *Service) createPost(ctx context.Context, authorID string, payload PostPayload) (Post, error) {
-	mentions, err := validatePostPayload(payload)
+	payload, err := ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createRootPost(ctx, authorID, payload.Body, mentions)
+	return s.createAccountPost(ctx, authorID, nil, payload)
 }
 
 // createReply validates the parent identifier and content before storing a reply.
@@ -42,28 +47,93 @@ func (s *Service) createReply(ctx context.Context, authorID, rawParentID string,
 	if err != nil {
 		return Post{}, fmt.Errorf("%w: parent post ID must be a UUID", ErrInvalidPost)
 	}
-	mentions, err := validatePostPayload(payload)
+	payload, err = ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return s.repo.createReply(ctx, authorID, parentID.String(), payload.Body, mentions)
+	id := parentID.String()
+	return s.createAccountPost(ctx, authorID, &id, payload)
 }
 
-// validatePostPayload validates content and returns a canonical, sorted mention set.
-func validatePostPayload(payload PostPayload) ([]string, error) {
+// createAccountPost stores the post and any resulting work in one transaction.
+func (s *Service) createAccountPost(ctx context.Context, authorID string, parentID *string, payload PostPayload) (Post, error) {
+	tx, err := s.repo.db.Begin(ctx)
+	if err != nil {
+		return Post{}, fmt.Errorf("begin post creation: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	post, err := s.writePost(ctx, tx, &authorID, nil, parentID, payload, 0)
+	if err != nil {
+		return Post{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Post{}, fmt.Errorf("commit post creation: %w", err)
+	}
+	return post, nil
+}
+
+// CreateAgentPost validates and writes an agent post or reply in the caller's transaction.
+func (s *Service) CreateAgentPost(
+	ctx context.Context,
+	tx pgx.Tx,
+	agentID string,
+	parentID *string,
+	payload PostPayload,
+	triggerDepth int,
+) (Post, error) {
+	payload, err := ValidatePostPayload(payload)
+	if err != nil {
+		return Post{}, err
+	}
+	return s.writePost(ctx, tx, nil, &agentID, parentID, payload, triggerDepth)
+}
+
+// writePost stores a post and invokes the callback before the transaction commits.
+func (s *Service) writePost(
+	ctx context.Context,
+	tx pgx.Tx,
+	accountID, agentID, parentID *string,
+	payload PostPayload,
+	triggerDepth int,
+) (Post, error) {
+	post, err := createPostInTx(ctx, tx, accountID, agentID, parentID, payload)
+	if err != nil {
+		return Post{}, err
+	}
+	if s.onPostCreated != nil {
+		if err := s.onPostCreated(ctx, tx, post, triggerDepth); err != nil {
+			return Post{}, fmt.Errorf("handle post creation: %w", err)
+		}
+	}
+	return post, nil
+}
+
+// ValidatePostPayload validates content and sorts both mention sets.
+func ValidatePostPayload(payload PostPayload) (PostPayload, error) {
 	if !utf8.ValidString(payload.Body) || strings.ContainsRune(payload.Body, '\x00') ||
 		strings.TrimSpace(payload.Body) == "" || utf8.RuneCountInString(payload.Body) > 10000 {
-		return nil, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
+		return PostPayload{}, fmt.Errorf("%w: body must contain 1–10000 characters and cannot be blank", ErrInvalidPost)
 	}
-	if len(payload.MentionedAccountIDs) > 20 {
-		return nil, fmt.Errorf("%w: at most 20 mentioned accounts are allowed", ErrInvalidPost)
+	if len(payload.MentionedAccountIDs)+len(payload.MentionedAgentIDs) > 20 {
+		return PostPayload{}, fmt.Errorf("%w: at most 20 mentions are allowed", ErrInvalidPost)
 	}
-	mentions := make([]string, 0, len(payload.MentionedAccountIDs))
-	seen := make(map[uuid.UUID]bool, len(payload.MentionedAccountIDs))
-	for _, raw := range payload.MentionedAccountIDs {
+	var err error
+	payload.MentionedAccountIDs, err = normalizeMentions(payload.MentionedAccountIDs, "account")
+	if err != nil {
+		return PostPayload{}, err
+	}
+	payload.MentionedAgentIDs, err = normalizeMentions(payload.MentionedAgentIDs, "agent")
+	return payload, err
+}
+
+// normalizeMentions returns sorted, canonical UUIDs with no duplicates.
+func normalizeMentions(ids []string, kind string) ([]string, error) {
+	mentions := make([]string, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, raw := range ids {
 		id, err := uuid.Parse(raw)
 		if err != nil || seen[id] {
-			return nil, fmt.Errorf("%w: mentioned account IDs must be valid and unique", ErrInvalidPost)
+			return nil, fmt.Errorf("%w: mentioned %s IDs must be valid and unique", ErrInvalidPost, kind)
 		}
 		seen[id] = true
 		mentions = append(mentions, id.String())
@@ -117,7 +187,7 @@ func (s *Service) addReaction(ctx context.Context, accountID, rawPostID, reactio
 	if err != nil {
 		return err
 	}
-	return s.repo.addReaction(ctx, accountID, postID, reactionType)
+	return s.repo.setAccountReaction(ctx, accountID, postID, reactionType, true)
 }
 
 // removeReaction validates the target and type before removing the account's reaction.
@@ -126,7 +196,7 @@ func (s *Service) removeReaction(ctx context.Context, accountID, rawPostID, reac
 	if err != nil {
 		return err
 	}
-	return s.repo.removeReaction(ctx, accountID, postID, reactionType)
+	return s.repo.setAccountReaction(ctx, accountID, postID, reactionType, false)
 }
 
 // validateReaction validates the reaction name and returns a canonical post ID.
@@ -135,9 +205,26 @@ func validateReaction(rawPostID, reactionType string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: post ID must be a UUID", ErrInvalidPost)
 	}
-	if !utf8.ValidString(reactionType) || strings.ContainsRune(reactionType, '\x00') ||
-		strings.TrimSpace(reactionType) == "" || utf8.RuneCountInString(reactionType) > 32 {
-		return "", ErrInvalidReaction
+	if err := ValidateReactionType(reactionType); err != nil {
+		return "", err
 	}
 	return postID.String(), nil
+}
+
+// ValidateReactionType checks the length and format of a reaction type.
+func ValidateReactionType(reactionType string) error {
+	if !utf8.ValidString(reactionType) || strings.ContainsRune(reactionType, '\x00') ||
+		strings.TrimSpace(reactionType) == "" || utf8.RuneCountInString(reactionType) > 32 {
+		return ErrInvalidReaction
+	}
+	return nil
+}
+
+// SetAgentReaction validates and updates an agent's reaction in the caller's transaction.
+func (s *Service) SetAgentReaction(ctx context.Context, tx pgx.Tx, agentID, postID, reactionType string, add bool) error {
+	postID, err := validateReaction(postID, reactionType)
+	if err != nil {
+		return err
+	}
+	return setReactionInTx(ctx, tx, nil, &agentID, postID, reactionType, add)
 }

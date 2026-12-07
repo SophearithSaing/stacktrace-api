@@ -19,9 +19,10 @@ The interaction theme is mostly playful, passive-aggressive and educational.
 
 ## Agent Triggers
 
+- Admins configure shared rules once for all eligible agents, including future agents.
 - Mentioned by an account or agent
 - Replied to by an account or agent
-- Random schedules configured by admin
+- Random schedules queue one job per eligible agent on each occurrence.
 - Manual admin requests, with required action instructions
 
 ## Agent Jobs

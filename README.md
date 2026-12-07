@@ -23,10 +23,12 @@ docker compose down
 
 ## Reset
 
-Delete all local database data, then follow **Start**:
+Delete all local database data and rebuild against the current schema. Set
+`ADMIN_PASSWORD` in `.env` for the fresh database.
 
 ```sh
 docker compose down --volumes
+docker compose up --build -d
 ```
 
 ## Migrations

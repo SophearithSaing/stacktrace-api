@@ -89,13 +89,9 @@ func (h *Handler) scheduleJobNow(w http.ResponseWriter, r *http.Request, fromSta
 	response.JSON(w, http.StatusOK, job)
 }
 
-// listRules returns the rules for the agent in the route.
+// listRules returns the shared rules.
 func (h *Handler) listRules(w http.ResponseWriter, r *http.Request) {
-	agentID, ok := readAgentID(w, r)
-	if !ok {
-		return
-	}
-	rules, err := h.service.listRules(r.Context(), agentID)
+	rules, err := h.service.listRules(r.Context())
 	if err != nil {
 		writeRuleError(w, r, err)
 		return
@@ -103,17 +99,13 @@ func (h *Handler) listRules(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, rules)
 }
 
-// createRule accepts and returns a new rule.
+// createRule accepts and returns a new shared rule.
 func (h *Handler) createRule(w http.ResponseWriter, r *http.Request) {
-	agentID, ok := readAgentID(w, r)
-	if !ok {
-		return
-	}
 	var payload rulePayload
 	if !readPayload(w, r, &payload) {
 		return
 	}
-	rule, err := h.service.createRule(r.Context(), agentID, payload)
+	rule, err := h.service.createRule(r.Context(), payload)
 	if err != nil {
 		writeRuleError(w, r, err)
 		return
@@ -121,12 +113,8 @@ func (h *Handler) createRule(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusCreated, rule)
 }
 
-// replaceRule replaces the configuration of a rule belonging to the agent.
+// replaceRule replaces the configuration of a shared rule.
 func (h *Handler) replaceRule(w http.ResponseWriter, r *http.Request) {
-	agentID, ok := readAgentID(w, r)
-	if !ok {
-		return
-	}
 	ruleID, err := uuid.Parse(r.PathValue("rule_id"))
 	if err != nil {
 		response.Error(w, http.StatusBadRequest, "INVALID_RULE", "rule ID must be a UUID")
@@ -136,7 +124,7 @@ func (h *Handler) replaceRule(w http.ResponseWriter, r *http.Request) {
 	if !readPayload(w, r, &payload) {
 		return
 	}
-	rule, err := h.service.replaceRule(r.Context(), agentID, ruleID.String(), payload)
+	rule, err := h.service.replaceRule(r.Context(), ruleID.String(), payload)
 	if err != nil {
 		writeRuleError(w, r, err)
 		return
@@ -210,7 +198,7 @@ func writeRuleError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &invalid):
 		response.Error(w, http.StatusBadRequest, "INVALID_RULE", invalid.Error())
 	case errors.Is(err, errRuleNotFound):
-		response.Error(w, http.StatusNotFound, "RULE_NOT_FOUND", "agent or rule not found")
+		response.Error(w, http.StatusNotFound, "RULE_NOT_FOUND", err.Error())
 	default:
 		slog.ErrorContext(r.Context(), "agent rule request failed", "error", err)
 		response.Error(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not process agent rule")

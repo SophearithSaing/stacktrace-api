@@ -45,7 +45,6 @@ const jobColumns = `
 
 const ruleColumns = `
 	r.id,
-	r.agent_id,
 	r.trigger_type,
 	r.action_type,
 	r.instructions,
@@ -53,6 +52,13 @@ const ruleColumns = `
 	r.max_interval_seconds,
 	r.next_run_at,
 	r.enabled`
+
+const insertRule = `
+	INSERT INTO agent_rules AS r (
+		id, trigger_type, action_type, instructions,
+		min_interval_seconds, max_interval_seconds, next_run_at, enabled
+	)
+	VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7::bigint), $8)`
 
 // enqueueJob inserts a manual job or returns the existing job for an identical request.
 func (r *Repository) enqueueJob(ctx context.Context, agentID, adminID, key string, payload jobPayload) (Job, bool, error) {
@@ -183,7 +189,7 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 			attempts = j.attempts + 1,
 			updated_at = clock_timestamp()
 		FROM candidate c WHERE j.id = c.id
-		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.trigger_depth`,
+		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.exchange_id, j.trigger_depth`,
 		claim.token,
 	)
 	job, err := scanJob(
@@ -191,6 +197,7 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 		&claim.techSubject,
 		&claim.personaPrompt,
 		&claim.sourceBody,
+		&claim.exchangeID,
 		&claim.triggerDepth,
 	)
 	claim.Job = job
@@ -312,20 +319,11 @@ func scanJob(row pgx.Row, extra ...any) (Job, error) {
 	return job, nil
 }
 
-// listRules returns the rules belonging to an existing agent.
-func (r *Repository) listRules(ctx context.Context, agentID string) ([]Rule, error) {
-	row := r.db.QueryRow(ctx, `SELECT id FROM agent_profiles WHERE id = $1 AND deleted_at IS NULL`, agentID)
-	var id string
-	if err := row.Scan(&id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errRuleNotFound
-		}
-		return nil, err
-	}
+// listRules returns the shared rules.
+func (r *Repository) listRules(ctx context.Context) ([]Rule, error) {
 	rows, err := r.db.Query(
 		ctx,
-		`SELECT `+ruleColumns+` FROM agent_rules r WHERE r.agent_id = $1 ORDER BY r.id`,
-		agentID,
+		`SELECT `+ruleColumns+` FROM agent_rules r ORDER BY r.id`,
 	)
 	if err != nil {
 		return nil, err
@@ -342,56 +340,64 @@ func (r *Repository) listRules(ctx context.Context, agentID string) ([]Rule, err
 	return rules, rows.Err()
 }
 
-// createRule stores a validated rule and initial schedule.
-func (r *Repository) createRule(ctx context.Context, agentID string, payload rulePayload, delay *int64) (Rule, error) {
+// createRules inserts a batch atomically, preserving existing rules with the same IDs.
+func (r *Repository) createRules(ctx context.Context, rules []Rule) error {
+	batch := &pgx.Batch{}
+	for _, rule := range rules {
+		batch.Queue(
+			insertRule+` ON CONFLICT (id) DO NOTHING`,
+			rule.ID,
+			rule.TriggerType,
+			rule.ActionType,
+			rule.Instructions,
+			rule.MinIntervalSeconds,
+			rule.MaxIntervalSeconds,
+			initialDelay(rule.MinIntervalSeconds, rule.MaxIntervalSeconds),
+			rule.Enabled,
+		)
+	}
+	return r.db.SendBatch(ctx, batch).Close()
+}
+
+// createRule stores a shared rule and its initial schedule.
+func (r *Repository) createRule(ctx context.Context, payload rulePayload) (Rule, error) {
 	row := r.db.QueryRow(
 		ctx,
-		`
-		INSERT INTO agent_rules AS r (
-			agent_id, trigger_type, action_type, instructions,
-			min_interval_seconds, max_interval_seconds, next_run_at, enabled
-		)
-		SELECT id, $2, $3, $4, $5, $6,
-			CASE WHEN $7::bigint IS NOT NULL THEN now() + make_interval(secs => $7) END, $8
-		FROM agent_profiles
-		WHERE id = $1 AND deleted_at IS NULL
-		RETURNING `+ruleColumns,
-		agentID,
+		insertRule+` RETURNING `+ruleColumns,
+		uuid.NewString(),
 		payload.TriggerType,
 		payload.ActionType,
 		payload.Instructions,
 		payload.MinIntervalSeconds,
 		payload.MaxIntervalSeconds,
-		delay,
+		initialDelay(payload.MinIntervalSeconds, payload.MaxIntervalSeconds),
 		payload.Enabled,
 	)
 	return scanRule(row)
 }
 
-// replaceRule updates a rule and its next run without changing existing jobs.
-func (r *Repository) replaceRule(ctx context.Context, agentID, ruleID string, payload rulePayload, delay *int64) (Rule, error) {
+// replaceRule updates a shared rule without changing existing jobs.
+func (r *Repository) replaceRule(ctx context.Context, ruleID string, payload rulePayload) (Rule, error) {
 	row := r.db.QueryRow(
 		ctx,
 		`
 		UPDATE agent_rules r SET
-			trigger_type = $3,
-			action_type = $4,
-			instructions = $5,
-			min_interval_seconds = $6,
-			max_interval_seconds = $7,
-			next_run_at = CASE WHEN $8::bigint IS NOT NULL THEN now() + make_interval(secs => $8) END,
-			enabled = $9
-		FROM agent_profiles a
-		WHERE r.agent_id = $1 AND r.id = $2 AND a.id = r.agent_id AND a.deleted_at IS NULL
+			trigger_type = $2,
+			action_type = $3,
+			instructions = $4,
+			min_interval_seconds = $5,
+			max_interval_seconds = $6,
+			next_run_at = now() + make_interval(secs => $7::bigint),
+			enabled = $8
+		WHERE r.id = $1
 		RETURNING `+ruleColumns,
-		agentID,
 		ruleID,
 		payload.TriggerType,
 		payload.ActionType,
 		payload.Instructions,
 		payload.MinIntervalSeconds,
 		payload.MaxIntervalSeconds,
-		delay,
+		initialDelay(payload.MinIntervalSeconds, payload.MaxIntervalSeconds),
 		payload.Enabled,
 	)
 	return scanRule(row)
@@ -402,7 +408,6 @@ func scanRule(row pgx.Row) (Rule, error) {
 	var rule Rule
 	err := row.Scan(
 		&rule.ID,
-		&rule.AgentID,
 		&rule.TriggerType,
 		&rule.ActionType,
 		&rule.Instructions,

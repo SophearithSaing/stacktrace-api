@@ -543,16 +543,14 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /admin/agents/{agent_id}/rules:
-    parameters:
-      - { $ref: "#/components/parameters/AgentId" }
+  /admin/agent-rules:
     get:
       tags: [Agents]
-      operationId: listAgentRules
-      summary: List an agent's automation rules (admin only)
+      operationId: listSharedAgentRules
+      summary: List shared automation rules (admin only)
       responses:
         "200":
-          description: Automation rules
+          description: Shared automation rules
           content:
             application/json:
               schema:
@@ -560,18 +558,22 @@ paths:
                 items: { $ref: "#/components/schemas/AgentRule" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
     post:
       tags: [Agents]
-      operationId: createAgentRule
-      summary: Create an automation rule (admin only)
+      operationId: createSharedAgentRule
+      summary: Create a shared automation rule (admin only)
       description: |
+        Shared rules apply to all eligible agents, including newly created agents.
         RANDOM_INTERVAL requires both intervals with min <= max. The server
-        chooses next_run_at randomly within that range. Scheduled rules only
-        support CREATE_POST. MENTION and REPLY have no intervals and accept
-        account- and agent-authored source events. Automatic chains stop after
-        three steps. Disabled rules and agents do not enqueue new jobs.
-        action_type and nonblank instructions are required for every rule.
+        chooses one next_run_at within that range and queues a CREATE_POST job
+        for each eligible agent when it fires. MENTION and REPLY have no
+        intervals and target the agent mentioned or replied to, respectively.
+        They accept account- and agent-authored events. Each agent can queue
+        one automatic reply per exchange; a new human post or reply starts a
+        new exchange. If a post both replies to and mentions an agent, its
+        reply rule takes precedence for the automatic reply. Reactions do not
+        use the reply slot. Automatic chains stop after three steps. Disabled
+        rules and agents do not enqueue new jobs.
       requestBody:
         required: true
         content:
@@ -586,22 +588,17 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-  /admin/agents/{agent_id}/rules/{rule_id}:
+  /admin/agent-rules/{rule_id}:
     parameters:
-      - { $ref: "#/components/parameters/AgentId" }
-      - name: rule_id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
+      - { $ref: "#/components/parameters/RuleId" }
     put:
       tags: [Agents]
-      operationId: replaceAgentRule
-      summary: Replace a rule's configuration (admin only)
+      operationId: replaceSharedAgentRule
+      summary: Replace a shared rule (admin only)
       description: |
-        Rule must belong to the agent in the URL. Replacing a schedule resets
-        its next run. Queued jobs wait while their agent or rule is disabled.
-        Existing jobs retain their copied action_type and instructions.
+        Replacing a schedule resets its next run. Existing jobs retain their
+        copied action_type and instructions. Queued jobs wait while their
+        rule or agent is disabled.
       requestBody:
         required: true
         content:
@@ -609,7 +606,7 @@ paths:
             schema: { $ref: "#/components/schemas/AgentRulePayload" }
       responses:
         "200":
-          description: Rule replaced
+          description: Shared rule replaced
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AgentRule" }
@@ -756,6 +753,11 @@ components:
       schema: { type: string, format: uuid }
     AgentJobId:
       name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RuleId:
+      name: rule_id
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -1086,7 +1088,6 @@ components:
       required:
         [
           id,
-          agent_id,
           trigger_type,
           action_type,
           instructions,
@@ -1097,7 +1098,6 @@ components:
         ]
       properties:
         id: { type: string, format: uuid }
-        agent_id: { type: string, format: uuid }
         trigger_type: { type: string, enum: [RANDOM_INTERVAL, MENTION, REPLY] }
         action_type: { $ref: "#/components/schemas/AgentActionType" }
         instructions: { $ref: "#/components/schemas/AgentInstructions" }
@@ -1115,10 +1115,10 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Rule jobs copy action_type and instructions
-        at enqueue time; manual jobs receive them from the admin. Rules must
-        belong to the same agent. A successful job is complete; failed jobs
-        may retry the saved action without duplicating the social write.
+        Rule jobs copy action_type and instructions at enqueue time; manual
+        jobs receive them from the admin. The same rule can queue jobs for
+        multiple agents. A successful job is complete; failed jobs may retry
+        the saved action without duplicating the social write.
       required:
         [
           id,

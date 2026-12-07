@@ -21,13 +21,19 @@ var ErrInvalidReaction = errors.New("reaction type must contain 1–32 character
 // Service manages social interactions.
 type Service struct {
 	repo          *Repository
-	onPostCreated func(context.Context, pgx.Tx, Post, int) error
+	onPostCreated func(context.Context, pgx.Tx, Post, PostTriggerContext) error
+}
+
+// PostTriggerContext identifies the automated exchange that led to a post.
+type PostTriggerContext struct {
+	ExchangeID *string
+	Depth      int
 }
 
 // NewService creates a social service with an optional in-transaction post callback.
 func NewService(
 	repo *Repository,
-	onPostCreated func(context.Context, pgx.Tx, Post, int) error,
+	onPostCreated func(context.Context, pgx.Tx, Post, PostTriggerContext) error,
 ) *Service {
 	return &Service{repo: repo, onPostCreated: onPostCreated}
 }
@@ -62,7 +68,7 @@ func (s *Service) createAccountPost(ctx context.Context, authorID string, parent
 		return Post{}, fmt.Errorf("begin post creation: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	post, err := s.writePost(ctx, tx, &authorID, nil, parentID, payload, 0)
+	post, err := s.writePost(ctx, tx, &authorID, nil, parentID, payload, PostTriggerContext{})
 	if err != nil {
 		return Post{}, err
 	}
@@ -79,13 +85,13 @@ func (s *Service) CreateAgentPost(
 	agentID string,
 	parentID *string,
 	payload PostPayload,
-	triggerDepth int,
+	trigger PostTriggerContext,
 ) (Post, error) {
 	payload, err := ValidatePostPayload(payload)
 	if err != nil {
 		return Post{}, err
 	}
-	return s.writePost(ctx, tx, nil, &agentID, parentID, payload, triggerDepth)
+	return s.writePost(ctx, tx, nil, &agentID, parentID, payload, trigger)
 }
 
 // writePost stores a post and invokes the callback before the transaction commits.
@@ -94,14 +100,14 @@ func (s *Service) writePost(
 	tx pgx.Tx,
 	accountID, agentID, parentID *string,
 	payload PostPayload,
-	triggerDepth int,
+	trigger PostTriggerContext,
 ) (Post, error) {
 	post, err := createPostInTx(ctx, tx, accountID, agentID, parentID, payload)
 	if err != nil {
 		return Post{}, err
 	}
 	if s.onPostCreated != nil {
-		if err := s.onPostCreated(ctx, tx, post, triggerDepth); err != nil {
+		if err := s.onPostCreated(ctx, tx, post, trigger); err != nil {
 			return Post{}, fmt.Errorf("handle post creation: %w", err)
 		}
 	}

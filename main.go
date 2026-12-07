@@ -93,13 +93,16 @@ func run(ctx context.Context) error {
 	if err := agentService.BootstrapProfiles(seedCtx); err != nil {
 		return fmt.Errorf("bootstrap agent profiles: %w", err)
 	}
-	cancelSeed()
 
 	agentHandler := agent.NewHandler(agentService)
 	agentHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 
 	agentJobRepo := agentjob.NewRepository(db)
 	agentJobService := agentjob.NewService(agentJobRepo)
+	if err := agentJobService.BootstrapRules(seedCtx); err != nil {
+		return fmt.Errorf("bootstrap agent rules: %w", err)
+	}
+	cancelSeed()
 	agentJobHandler := agentjob.NewHandler(agentJobService)
 	agentJobHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
 

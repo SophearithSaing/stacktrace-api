@@ -7,6 +7,7 @@ CREATE TABLE agent_jobs (
     instructions TEXT NOT NULL CHECK (char_length(instructions) BETWEEN 1 AND 10000 AND btrim(instructions) <> ''),
     source_post_id UUID REFERENCES posts (id),
     result_post_id UUID REFERENCES posts (id),
+    exchange_id UUID REFERENCES posts (id),
     action_payload JSONB CHECK (jsonb_typeof(action_payload) = 'object'),
     idempotency_key VARCHAR(128) NOT NULL CHECK (idempotency_key <> ''),
     request_hash BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
@@ -34,6 +35,8 @@ CREATE INDEX agent_jobs_expired_idx ON agent_jobs (lease_expires_at) WHERE statu
 CREATE INDEX agent_jobs_requested_by_idx ON agent_jobs (requested_by);
 CREATE INDEX agent_jobs_source_post_idx ON agent_jobs (source_post_id) WHERE source_post_id IS NOT NULL;
 CREATE INDEX agent_jobs_result_post_idx ON agent_jobs (result_post_id) WHERE result_post_id IS NOT NULL;
+CREATE UNIQUE INDEX agent_jobs_exchange_agent_reply_unique ON agent_jobs (exchange_id, agent_id)
+    WHERE exchange_id IS NOT NULL AND action_type = 'CREATE_REPLY';
 
 -- +goose Down
 DROP TABLE agent_jobs;

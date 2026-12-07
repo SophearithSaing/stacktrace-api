@@ -1,10 +1,13 @@
 package agentjob
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -225,7 +228,7 @@ func TestManualJobGenerationFailureIntegration(t *testing.T) {
 		message string
 	}{
 		{"invalid", json.RawMessage(`{"body":"hello","target_id":"other"}`), nil, "Together generated invalid action content"},
-		{"rate-limit", nil, togetherHTTPError(429), "Together returned HTTP 429"},
+		{"rate-limit", nil, togetherHTTPError{status: 429}, "Together returned HTTP 429"},
 	} {
 		worker := NewWorker(repo, service, generatorFunc(func(context.Context, GenerationRequest) (json.RawMessage, error) {
 			return tt.raw, tt.err
@@ -252,6 +255,66 @@ func TestManualJobGenerationFailureIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTestJob(t, worker, mux, jobs, token, job.ID, "SUCCEEDED")
+}
+
+// TestManualReplyFailureLogIntegration checks provider diagnostics for a failed reply.
+func TestManualReplyFailureLogIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	agentID := testAgent(t, db, admin)
+	jobs := "/api/v1/admin/agents/" + agentID + "/jobs"
+	rec := testhttp.Request(mux, http.MethodPost, "/api/v1/posts", token, "", `{"body":"source context"}`)
+	source := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+
+	var logs bytes.Buffer
+	defaultLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(defaultLogger) })
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("CF-Ray", "together-request")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"context length exceeded (test-key)"},"extra":"raw response field"}`))
+	}))
+	defer server.Close()
+	client := NewTogetherClient("test-key", "test-model", 16384)
+	client.endpoint = server.URL
+	worker := NewWorker(
+		NewRepository(db),
+		social.NewService(social.NewRepository(db), nil),
+		client,
+	)
+	job := enqueueTestJob(t, mux, jobs, token, "failed-reply", CreateReply, &source.ID)
+	failed := runTestJob(t, worker, mux, jobs, token, job.ID, "FAILED")
+	if failed.LastError == nil || *failed.LastError != "Together returned HTTP 400" {
+		t.Fatalf("unexpected failed job summary: %+v", failed)
+	}
+	for _, detail := range []string{
+		"agent job attempt failed",
+		"job_id=" + job.ID,
+		"agent_id=" + agentID,
+		"action_type=CREATE_REPLY",
+		"trigger_type=MANUAL",
+		"source_post_id=" + source.ID,
+		"attempt=1",
+		"error.http_status=400",
+		"error.model=test-model",
+		"error.request_id=together-request",
+		"error.type=invalid_request_error",
+		"error.code=context_length_exceeded",
+		"context length exceeded ([redacted])",
+	} {
+		if !strings.Contains(logs.String(), detail) {
+			t.Errorf("missing %q in worker log: %s", detail, &logs)
+		}
+	}
+	for _, detail := range []string{"test-key", "source context", "raw response field"} {
+		if strings.Contains(logs.String(), detail) {
+			t.Errorf("unexpected %q in worker log: %s", detail, &logs)
+		}
+	}
 }
 
 // testMux registers job and social routes using real authentication middleware.

@@ -16,6 +16,15 @@ type Profile struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
+// ProfileSummary is the agent identity shown to signed-in users.
+type ProfileSummary struct {
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	TechSubject string `json:"tech_subject"`
+	Enabled     bool   `json:"enabled"`
+}
+
 type createPayload struct {
 	Username      string  `json:"username"`
 	DisplayName   *string `json:"display_name"`

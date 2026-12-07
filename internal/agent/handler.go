@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Handler serves the admin profile endpoints.
+// Handler serves the agent profile endpoints.
 type Handler struct {
 	service *Service
 }
@@ -21,6 +21,16 @@ type Handler struct {
 // NewHandler creates an agent profile handler.
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+// listSummaries returns agent identities for the mention picker.
+func (h *Handler) listSummaries(w http.ResponseWriter, r *http.Request) {
+	profiles, err := h.service.listSummaries(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, profiles)
 }
 
 // list returns all non-deleted agent profiles.

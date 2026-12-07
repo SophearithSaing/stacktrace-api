@@ -122,7 +122,7 @@ func run(ctx context.Context) error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	togetherClient := agentjob.NewTogetherClient(cfg.TogetherAPIKey, cfg.TogetherModel)
+	togetherClient := agentjob.NewTogetherClient(cfg.TogetherAPIKey, cfg.TogetherModel, cfg.TogetherMaxTokens)
 	worker := agentjob.NewWorker(agentJobRepo, socialService, togetherClient)
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})

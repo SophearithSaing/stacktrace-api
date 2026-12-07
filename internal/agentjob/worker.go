@@ -90,11 +90,23 @@ func (w *Worker) processNext(ctx context.Context) (bool, error) {
 	if errors.Is(err, social.ErrAgentUnavailable) || errors.Is(err, errRuleDisabled) {
 		status = jobPending
 		lastError = nil
+	} else {
+		logger := slog.With(
+			slog.String("job_id", claim.ID),
+			slog.String("agent_id", claim.AgentID),
+			slog.String("action_type", string(claim.ActionType)),
+			slog.String("trigger_type", string(claim.TriggerType)),
+			slog.Int("attempt", claim.Attempts),
+		)
+		if claim.SourcePostID != nil {
+			logger = logger.With("source_post_id", *claim.SourcePostID)
+		}
+		logger.ErrorContext(ctx, "agent job attempt failed", "summary", message, "error", err)
 	}
 	finishCtx, finishCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer finishCancel()
 	if err := w.repo.endJobAttempt(finishCtx, claim, status, lastError); err != nil && !errors.Is(err, errJobClaimLost) {
-		return true, fmt.Errorf("record agent job outcome: %w", err)
+		return true, fmt.Errorf("record outcome for agent job %s: %w", claim.ID, err)
 	}
 	return true, nil
 }

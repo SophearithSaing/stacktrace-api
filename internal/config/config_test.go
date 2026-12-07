@@ -40,7 +40,7 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestLoadValues checks all required environment values are loaded.
+// TestLoadValues checks that required settings load and optional settings use their defaults.
 func TestLoadValues(t *testing.T) {
 	setTestEnv(t)
 	got, err := Load()
@@ -59,6 +59,7 @@ func TestLoadValues(t *testing.T) {
 		JWTRefreshExpiresIn: 168 * time.Hour,
 		TogetherAPIKey:      "test-api-key",
 		TogetherModel:       "test-model",
+		TogetherMaxTokens:   16384,
 	}
 	if got != want {
 		t.Error("configuration does not match environment values")
@@ -80,6 +81,7 @@ func TestLoadOverrides(t *testing.T) {
 		"JWT_REFRESH_EXPIRES_IN": "24h",
 		"TOGETHER_API_KEY":       "custom-key",
 		"TOGETHER_MODEL":         "custom-model",
+		"TOGETHER_MAX_TOKENS":    "32768",
 		"ADMIN_PASSWORD":         "custom-admin-password",
 	} {
 		t.Setenv(name, value)
@@ -100,6 +102,7 @@ func TestLoadOverrides(t *testing.T) {
 		JWTRefreshExpiresIn: 24 * time.Hour,
 		TogetherAPIKey:      "custom-key",
 		TogetherModel:       "custom-model",
+		TogetherMaxTokens:   32768,
 		AdminPassword:       "custom-admin-password",
 	}
 	if got != want {
@@ -107,7 +110,7 @@ func TestLoadOverrides(t *testing.T) {
 	}
 }
 
-// TestLoadInvalid checks missing required values and invalid durations or environments.
+// TestLoadInvalid checks that invalid or missing settings identify the variable.
 func TestLoadInvalid(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -118,6 +121,9 @@ func TestLoadInvalid(t *testing.T) {
 		{"JWT_SECRET", ""},
 		{"JWT_SECRET", "   "},
 		{"TOGETHER_API_KEY", ""},
+		{"TOGETHER_MAX_TOKENS", "invalid"},
+		{"TOGETHER_MAX_TOKENS", "0"},
+		{"TOGETHER_MAX_TOKENS", "-1"},
 		{"JWT_ACCESS_EXPIRES_IN", "invalid"},
 		{"JWT_ACCESS_EXPIRES_IN", "0s"},
 		{"JWT_ACCESS_EXPIRES_IN", "-1m"},
@@ -184,5 +190,6 @@ func setTestEnv(t *testing.T) {
 	t.Setenv("JWT_SECRET", "test-secret")
 	t.Setenv("TOGETHER_API_KEY", "test-api-key")
 	t.Setenv("TOGETHER_MODEL", "test-model")
+	t.Setenv("TOGETHER_MAX_TOKENS", "")
 	t.Setenv("ADMIN_PASSWORD", "")
 }

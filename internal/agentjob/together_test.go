@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
 // TestTogetherGenerate checks the structured output request and completion extraction.
 func TestTogetherGenerate(t *testing.T) {
+	const maxTokens = 32768
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-key" {
 			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
@@ -21,7 +23,8 @@ func TestTogetherGenerate(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if request.Model != "test-model" || request.ResponseFormat.Type != "json_schema" ||
+		if request.Model != "test-model" || request.MaxTokens != maxTokens ||
+			request.ResponseFormat.Type != "json_schema" ||
 			!request.ResponseFormat.JSONSchema.Strict || !json.Valid(request.ResponseFormat.JSONSchema.Schema) ||
 			len(request.Messages) != 2 {
 			t.Errorf("unexpected chat request: %+v", request)
@@ -35,7 +38,7 @@ func TestTogetherGenerate(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"body\":\"Generated\"}"},"finish_reason":"stop"}]}`))
 	}))
 	defer server.Close()
-	client := NewTogetherClient("test-key", "test-model")
+	client := NewTogetherClient("test-key", "test-model", maxTokens)
 	client.endpoint = server.URL + "/v1/chat/completions"
 	source := "source context"
 	raw, err := client.Generate(t.Context(), GenerationRequest{Action: CreateReply, SourceBody: &source})
@@ -53,7 +56,9 @@ func TestTogetherGenerateErrors(t *testing.T) {
 		want   string
 	}{
 		{"rate limit", http.StatusTooManyRequests, `{"error":"private response"}`, "Together returned HTTP 429"},
-		{"incomplete", http.StatusOK, `{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}`, "could not generate action content with Together"},
+		{"oversized error", http.StatusBadGateway, strings.Repeat("x", 17*1024), "Together returned HTTP 502"},
+		{"incomplete", http.StatusOK, `{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}`, "Together reached the output token limit"},
+		{"empty", http.StatusOK, `{"choices":[{"message":{"content":" "},"finish_reason":"stop"}]}`, "Together returned no action content"},
 		{"malformed", http.StatusOK, `{`, "could not generate action content with Together"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -62,7 +67,7 @@ func TestTogetherGenerateErrors(t *testing.T) {
 				_, _ = w.Write([]byte(tt.body))
 			}))
 			defer server.Close()
-			client := NewTogetherClient("test-key", "test-model")
+			client := NewTogetherClient("test-key", "test-model", 16384)
 			client.endpoint = server.URL
 			_, err := client.Generate(t.Context(), GenerationRequest{Action: AddReaction})
 			if err == nil || generationErrorMessage(err) != tt.want {
@@ -72,7 +77,7 @@ func TestTogetherGenerateErrors(t *testing.T) {
 	}
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 	defer cancel()
-	client := NewTogetherClient("test-key", "test-model")
+	client := NewTogetherClient("test-key", "test-model", 16384)
 	_, err := client.Generate(ctx, GenerationRequest{Action: AddReaction})
 	if !errors.Is(err, context.DeadlineExceeded) || generationErrorMessage(err) != "Together request timed out" {
 		t.Fatalf("unexpected timeout error: %v", err)

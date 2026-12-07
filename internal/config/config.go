@@ -28,6 +28,7 @@ type Config struct {
 	JWTRefreshExpiresIn time.Duration
 	TogetherAPIKey      string
 	TogetherModel       string
+	TogetherMaxTokens   int
 	AdminPassword       string
 }
 
@@ -93,6 +94,13 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	togetherMaxTokens := 16384
+	if raw := strings.TrimSpace(os.Getenv("TOGETHER_MAX_TOKENS")); raw != "" {
+		togetherMaxTokens, err = strconv.Atoi(raw)
+		if err != nil || togetherMaxTokens < 1 {
+			return Config{}, fmt.Errorf("TOGETHER_MAX_TOKENS must be a positive integer")
+		}
+	}
 
 	return Config{
 		AppEnv:              appEnv,
@@ -106,6 +114,7 @@ func Load() (Config, error) {
 		JWTRefreshExpiresIn: jwtRefreshExpiresIn,
 		TogetherAPIKey:      togetherAPIKey,
 		TogetherModel:       togetherModel,
+		TogetherMaxTokens:   togetherMaxTokens,
 		AdminPassword:       os.Getenv("ADMIN_PASSWORD"),
 	}, nil
 }

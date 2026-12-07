@@ -92,6 +92,7 @@ type claimedJob struct {
 	techSubject   string
 	personaPrompt string
 	sourceBody    *string
+	exchangeID    *string
 	triggerDepth  int
 }
 

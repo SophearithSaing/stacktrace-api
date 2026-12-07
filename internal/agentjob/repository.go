@@ -189,7 +189,7 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 			attempts = j.attempts + 1,
 			updated_at = clock_timestamp()
 		FROM candidate c WHERE j.id = c.id
-		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.trigger_depth`,
+		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.exchange_id, j.trigger_depth`,
 		claim.token,
 	)
 	job, err := scanJob(
@@ -197,6 +197,7 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 		&claim.techSubject,
 		&claim.personaPrompt,
 		&claim.sourceBody,
+		&claim.exchangeID,
 		&claim.triggerDepth,
 	)
 	claim.Job = job

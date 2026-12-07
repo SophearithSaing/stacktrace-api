@@ -112,7 +112,7 @@ func NewTogetherClient(apiKey, model string, maxTokens int) *TogetherClient {
 		model:     model,
 		maxTokens: maxTokens,
 		endpoint:  togetherEndpoint,
-		client:    &http.Client{Timeout: 30 * time.Second},
+		client:    &http.Client{Timeout: time.Minute},
 	}
 }
 

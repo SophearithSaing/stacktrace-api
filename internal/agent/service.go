@@ -27,6 +27,11 @@ func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
 }
 
+// list returns all non-deleted agent profiles.
+func (s *Service) list(ctx context.Context) ([]Profile, error) {
+	return s.repo.list(ctx)
+}
+
 // create validates a new profile and stores it under the current admin.
 func (s *Service) create(ctx context.Context, adminID string, payload createPayload) (Profile, error) {
 	if !usernamePattern.MatchString(payload.Username) {

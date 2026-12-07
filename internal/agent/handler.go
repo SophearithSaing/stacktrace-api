@@ -23,6 +23,16 @@ func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
 }
 
+// list returns all non-deleted agent profiles.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	profiles, err := h.service.list(r.Context())
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	response.JSON(w, http.StatusOK, profiles)
+}
+
 // create decodes the request and creates an agent under the current admin.
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	var payload createPayload

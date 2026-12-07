@@ -95,7 +95,11 @@ func run(ctx context.Context) error {
 	}
 
 	agentHandler := agent.NewHandler(agentService)
-	agentHandler.RegisterRoutes(mux, authHandler.RequireAdmin)
+	agentHandler.RegisterRoutes(
+		mux,
+		authHandler.RequireAuth,
+		authHandler.RequireAdmin,
+	)
 
 	agentJobRepo := agentjob.NewRepository(db)
 	agentJobService := agentjob.NewService(agentJobRepo)

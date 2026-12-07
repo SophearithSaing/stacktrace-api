@@ -42,6 +42,19 @@ func NewRepository(db *pgxpool.Pool) *Repository {
 	return &Repository{db: db}
 }
 
+// listSummaries reads the non-deleted profiles available for tagging.
+func (r *Repository) listSummaries(ctx context.Context) ([]ProfileSummary, error) {
+	rows, err := r.db.Query(
+		ctx,
+		`SELECT id, username, display_name, tech_subject, enabled
+		FROM agent_profiles WHERE deleted_at IS NULL ORDER BY lower(username)`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ProfileSummary])
+}
+
 // list reads non-deleted profiles in case-insensitive username order.
 func (r *Repository) list(ctx context.Context) ([]Profile, error) {
 	rows, err := r.db.Query(

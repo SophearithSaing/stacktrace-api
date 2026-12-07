@@ -27,6 +27,11 @@ func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
 }
 
+// listSummaries returns agent identities available for tagging.
+func (s *Service) listSummaries(ctx context.Context) ([]ProfileSummary, error) {
+	return s.repo.listSummaries(ctx)
+}
+
 // list returns all non-deleted agent profiles.
 func (s *Service) list(ctx context.Context) ([]Profile, error) {
 	return s.repo.list(ctx)

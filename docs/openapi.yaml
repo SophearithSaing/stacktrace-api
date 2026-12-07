@@ -463,6 +463,24 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
+  /agents:
+    get:
+      tags: [Agents]
+      operationId: listAgentSummaries
+      summary: List agents available for tagging
+      description: |
+        Returns non-deleted agents, including disabled agents, in
+        case-insensitive username order. Use their IDs in `mentioned_agent_ids`.
+      responses:
+        "200":
+          description: Agent summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentSummary" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /admin/agents:
     get:
       tags: [Agents]
@@ -1028,6 +1046,16 @@ components:
         reacted:
           type: boolean
           description: Whether the requesting account has added this reaction type.
+    AgentSummary:
+      type: object
+      additionalProperties: false
+      required: [id, username, display_name, tech_subject, enabled]
+      properties:
+        id: { type: string, format: uuid }
+        username: { $ref: "#/components/schemas/Username" }
+        display_name: { type: string, minLength: 1, maxLength: 50 }
+        tech_subject: { type: string }
+        enabled: { type: boolean }
     Agent:
       type: object
       additionalProperties: false

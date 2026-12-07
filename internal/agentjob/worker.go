@@ -233,7 +233,10 @@ func (w *Worker) applyAction(ctx context.Context, tx pgx.Tx, claim claimedJob, r
 			claim.AgentID,
 			parentID,
 			payload,
-			claim.triggerDepth,
+			social.PostTriggerContext{
+				ExchangeID: claim.exchangeID,
+				Depth:      claim.triggerDepth,
+			},
 		)
 		if err != nil {
 			return nil, err

@@ -14,8 +14,8 @@ import (
 const maxTriggerDepth = 3
 
 // QueuePostTriggers queues rules matching a new post in the post's transaction.
-func (s *Service) QueuePostTriggers(ctx context.Context, tx pgx.Tx, post social.Post, triggerDepth int) error {
-	if triggerDepth >= maxTriggerDepth || (len(post.MentionedAgentIDs) == 0 && post.ParentPostID == nil) {
+func (s *Service) QueuePostTriggers(ctx context.Context, tx pgx.Tx, post social.Post, trigger social.PostTriggerContext) error {
+	if trigger.Depth >= maxTriggerDepth || (len(post.MentionedAgentIDs) == 0 && post.ParentPostID == nil) {
 		return nil
 	}
 	_, err := tx.Exec(
@@ -27,19 +27,21 @@ func (s *Service) QueuePostTriggers(ctx context.Context, tx pgx.Tx, post social.
 			SELECT author_agent_id, 'REPLY' FROM posts WHERE id = $3 AND deleted_at IS NULL
 		)
 		INSERT INTO agent_jobs (
-			agent_id, rule_id, trigger_type, trigger_depth, action_type, instructions, source_post_id, idempotency_key
+			agent_id, rule_id, trigger_type, trigger_depth, action_type, instructions, source_post_id, exchange_id, idempotency_key
 		)
-		SELECT a.id, r.id, r.trigger_type, $4, r.action_type, r.instructions, $1::uuid, 'post:' || $1::uuid::text
+		SELECT a.id, r.id, r.trigger_type, $4, r.action_type, r.instructions,
+			$1::uuid, COALESCE($5::uuid, $1::uuid), 'post:' || $1::uuid::text
 		FROM targets t
 		JOIN agent_profiles a ON a.id = t.agent_id AND a.enabled AND a.deleted_at IS NULL
 		JOIN agent_rules r ON r.trigger_type = t.trigger_type
 		WHERE r.enabled
-		ORDER BY r.id, a.id
-		ON CONFLICT (rule_id, agent_id, idempotency_key) WHERE rule_id IS NOT NULL DO NOTHING`,
+		ORDER BY a.id, r.trigger_type = 'REPLY' DESC, r.id
+		ON CONFLICT DO NOTHING`,
 		post.ID,
 		post.MentionedAgentIDs,
 		post.ParentPostID,
-		triggerDepth+1,
+		trigger.Depth+1,
+		trigger.ExchangeID,
 	)
 	return err
 }

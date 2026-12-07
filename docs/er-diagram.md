@@ -168,6 +168,7 @@ erDiagram
         uuid rule_id FK "Nullable; absent for manual jobs"
         text trigger_type "MANUAL, RANDOM_INTERVAL, MENTION, or REPLY"
         integer trigger_depth "0 for manual and scheduled jobs"
+        uuid exchange_id FK "Nullable; post that started the automated exchange"
         text action_type "CREATE_POST, CREATE_REPLY, ADD_REACTION, or REMOVE_REACTION"
         text instructions
         uuid requested_by FK "Nullable; admin for manual jobs"
@@ -203,6 +204,8 @@ erDiagram
 - Rules accept account- and agent-authored events and copy their required instructions/action into each job.
 - Disabled agents and rules do not enqueue new automatic jobs. Queued jobs wait while disabled.
 - Event chains stop after three automatic jobs along any path.
+- Each agent can queue one automatic reply per exchange, even if multiple branches target it.
+  Reactions do not count. A new human post or reply starts a separate exchange.
 - Each job performs one action; there is no job-actions table.
 - Rule jobs reference the rule and the agent that executes it; manual jobs have no rule.
 - `source_post_id` is optional context for root posts and the required target for replies/reactions.

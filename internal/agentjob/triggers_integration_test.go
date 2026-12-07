@@ -133,7 +133,7 @@ func TestPostTriggersIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	if err := jobService.QueuePostTriggers(ctx, tx, post, 0); err != nil {
+	if err := jobService.QueuePostTriggers(ctx, tx, post, social.PostTriggerContext{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -205,6 +205,98 @@ func TestPostTriggersIntegration(t *testing.T) {
 	}
 }
 
+// TestReplyExchangeIntegration verifies that agents can trade replies once and respond again after human input.
+func TestReplyExchangeIntegration(t *testing.T) {
+	db := testdb.Open(t)
+	ctx := t.Context()
+	mux := testMux(db)
+	admin := testhttp.Account(t, db, auth.RoleAdmin)
+	token := testhttp.SessionToken(t, admin, auth.RoleAdmin)
+	first := testAgent(t, db, admin)
+	second := testAgentNamed(t, db, admin, "second_agent")
+	repo := NewRepository(db)
+	jobService := NewService(repo)
+	if err := jobService.BootstrapRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	socialService := social.NewService(social.NewRepository(db), jobService.QueuePostTriggers)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	root, err := socialService.CreateAgentPost(
+		ctx,
+		tx,
+		first,
+		nil,
+		social.PostPayload{Body: "Hello, second agent", MentionedAgentIDs: []string{second}},
+		social.PostTriggerContext{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	replies, reactions := 0, 0
+	worker := NewWorker(
+		repo,
+		socialService,
+		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
+			if input.Action == CreateReply {
+				replies++
+				return json.RawMessage(`{"body":"Agent reply"}`), nil
+			}
+			reactions++
+			return json.RawMessage(`{"reaction_type":"funny"}`), nil
+		}),
+	)
+	for range 5 {
+		if worked, err := worker.processNext(ctx); err != nil || !worked {
+			t.Fatalf("exchange stalled: worked=%t error=%v", worked, err)
+		}
+	}
+	if worked, err := worker.processNext(ctx); err != nil || worked {
+		t.Fatalf("exchange did not stop: worked=%t error=%v", worked, err)
+	}
+	if replies != 2 || reactions != 3 {
+		t.Fatalf("got %d replies and %d reactions, want 2 replies and 3 reactions", replies, reactions)
+	}
+
+	var firstReplyID string
+	err = db.QueryRow(
+		ctx,
+		`SELECT result_post_id FROM agent_jobs WHERE exchange_id = $1 AND agent_id = $2 AND action_type = 'CREATE_REPLY'`,
+		root.ID,
+		first,
+	).Scan(&firstReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := testhttp.Request(
+		mux,
+		http.MethodPost,
+		"/api/v1/posts/"+firstReplyID+"/replies",
+		token,
+		"",
+		`{"body":"Human joins in","mentioned_agent_ids":["`+first+`"]}`,
+	)
+	humanReply := testhttp.Decode[social.Post](t, rec, http.StatusCreated)
+	var jobs int
+	var trigger TriggerType
+	err = db.QueryRow(
+		ctx,
+		`SELECT count(*), min(trigger_type) FROM agent_jobs WHERE exchange_id = $1 AND agent_id = $2 AND action_type = 'CREATE_REPLY'`,
+		humanReply.ID,
+		first,
+	).Scan(&jobs, &trigger)
+	if err != nil || jobs != 1 || trigger != triggerReply {
+		t.Fatalf("new exchange queued %d replies with trigger %q: %v", jobs, trigger, err)
+	}
+}
+
 // TestAgentReplyRulePauseIntegration verifies agent replies trigger rules and disabling in flight pauses the write.
 func TestAgentReplyRulePauseIntegration(t *testing.T) {
 	db := testdb.Open(t)
@@ -229,7 +321,14 @@ func TestAgentReplyRulePauseIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(ctx)
-	root, err := socialService.CreateAgentPost(ctx, tx, agentID, nil, social.PostPayload{Body: "Agent thread"}, 0)
+	root, err := socialService.CreateAgentPost(
+		ctx,
+		tx,
+		agentID,
+		nil,
+		social.PostPayload{Body: "Agent thread"},
+		social.PostTriggerContext{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

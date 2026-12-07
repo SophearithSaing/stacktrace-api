@@ -330,13 +330,20 @@ func testMux(db *pgxpool.Pool) *http.ServeMux {
 // testAgent inserts a profile for the worker to use.
 func testAgent(t *testing.T, db *pgxpool.Pool, adminID string) string {
 	t.Helper()
+	return testAgentNamed(t, db, adminID, "test_agent")
+}
+
+// testAgentNamed inserts a profile with a distinct username for multi-agent tests.
+func testAgentNamed(t *testing.T, db *pgxpool.Pool, adminID, username string) string {
+	t.Helper()
 	row := db.QueryRow(
 		t.Context(),
 		`
 		INSERT INTO agent_profiles (username, display_name, managed_by, tech_subject, persona_prompt)
-		VALUES ('test_agent', 'Test agent', $1, 'Go', 'Talk about Go')
+		VALUES ($2, 'Test agent', $1, 'Go', 'Talk about Go')
 		RETURNING id`,
 		adminID,
+		username,
 	)
 	var id string
 	if err := row.Scan(&id); err != nil {

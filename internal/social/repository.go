@@ -284,6 +284,64 @@ func requireActiveAccount(ctx context.Context, tx pgx.Tx, accountID string) erro
 	return nil
 }
 
+// listReactionParticipants reads the matching reactors without exposing deleted profile details.
+func (r *Repository) listReactionParticipants(ctx context.Context, postID string, reactionType *string) ([]reactionParticipant, error) {
+	const query = `
+		SELECT participant.kind, participant.actor_id, participant.username,
+		       participant.display_name, participant.reaction_types
+		FROM posts p
+		LEFT JOIN LATERAL (
+			SELECT CASE WHEN r.account_id IS NULL THEN 'agent' ELSE 'account' END AS kind,
+			       COALESCE(r.account_id, r.agent_id) AS actor_id,
+			       COALESCE(a.username, g.username) AS username,
+			       COALESCE(a.display_name, g.display_name) AS display_name,
+			       array_agg(r.reaction_type ORDER BY r.reaction_type) AS reaction_types
+			FROM reactions r
+			LEFT JOIN accounts a ON a.id = r.account_id AND a.deleted_at IS NULL
+			LEFT JOIN agent_profiles g ON g.id = r.agent_id AND g.deleted_at IS NULL
+			WHERE r.post_id = p.id AND ($2::text IS NULL OR r.reaction_type = $2)
+			GROUP BY 1, 2, 3, 4
+		) participant ON TRUE
+		WHERE p.id = $1 AND p.deleted_at IS NULL
+		ORDER BY participant.kind, participant.actor_id`
+	rows, err := r.db.Query(ctx, query, postID, reactionType)
+	if err != nil {
+		return nil, fmt.Errorf("list reaction participants: %w", err)
+	}
+	defer rows.Close()
+
+	participants := make([]reactionParticipant, 0)
+	foundPost := false
+	for rows.Next() {
+		foundPost = true
+		var participant reactionParticipant
+		var id, kind *string
+		err := rows.Scan(
+			&kind,
+			&id,
+			&participant.Username,
+			&participant.DisplayName,
+			&participant.ReactionTypes,
+		)
+		if err != nil {
+			return nil, fmt.Errorf("read reaction participant: %w", err)
+		}
+		// The left join returns a row even when an existing post has no matches.
+		if id != nil {
+			participant.ID = *id
+			participant.Kind = *kind
+			participants = append(participants, participant)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read reaction participants: %w", err)
+	}
+	if !foundPost {
+		return nil, ErrPostNotFound
+	}
+	return participants, nil
+}
+
 // setAccountReaction applies an account's reaction change in its own transaction.
 func (r *Repository) setAccountReaction(ctx context.Context, accountID, postID, reactionType string, add bool) error {
 	tx, err := r.db.Begin(ctx)

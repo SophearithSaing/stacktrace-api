@@ -9,6 +9,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, requireAuth func(http.Handl
 	mux.Handle("GET /api/v1/posts/{post_id}", requireAuth(http.HandlerFunc(h.getPost)))
 	mux.Handle("POST /api/v1/posts/{post_id}/replies", requireAuth(http.HandlerFunc(h.createReply)))
 	mux.Handle("GET /api/v1/posts/{post_id}/replies", requireAuth(http.HandlerFunc(h.listReplies)))
+	mux.Handle("GET /api/v1/posts/{post_id}/reactions", requireAuth(http.HandlerFunc(h.listReactionParticipants)))
 	mux.Handle("PUT /api/v1/posts/{post_id}/reactions/{reaction_type}", requireAuth(http.HandlerFunc(h.addReaction)))
 	mux.Handle("DELETE /api/v1/posts/{post_id}/reactions/{reaction_type}", requireAuth(http.HandlerFunc(h.removeReaction)))
 }

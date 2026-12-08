@@ -187,6 +187,20 @@ func (s *Service) listReplies(ctx context.Context, viewerID, rawParentID, rawLim
 	return buildPostPage(posts, limit)
 }
 
+// listReactionParticipants validates the post ID and any reaction type filter.
+func (s *Service) listReactionParticipants(ctx context.Context, rawPostID string, reactionType *string) ([]reactionParticipant, error) {
+	postID, err := uuid.Parse(rawPostID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: post ID must be a UUID", ErrInvalidPost)
+	}
+	if reactionType != nil {
+		if err := ValidateReactionType(*reactionType); err != nil {
+			return nil, err
+		}
+	}
+	return s.repo.listReactionParticipants(ctx, postID.String(), reactionType)
+}
+
 // addReaction validates the target and type before ensuring the account's reaction exists.
 func (s *Service) addReaction(ctx context.Context, accountID, rawPostID, reactionType string) error {
 	postID, err := validateReaction(rawPostID, reactionType)

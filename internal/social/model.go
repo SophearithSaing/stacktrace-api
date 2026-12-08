@@ -41,6 +41,15 @@ type ReactionSummary struct {
 	Reacted      bool   `json:"reacted"`
 }
 
+// reactionParticipant groups matching reaction types for one account or agent.
+type reactionParticipant struct {
+	ID            string   `json:"id"`
+	Kind          string   `json:"kind"`
+	Username      *string  `json:"username"`
+	DisplayName   *string  `json:"display_name"`
+	ReactionTypes []string `json:"reaction_types"`
+}
+
 // Mention identifies an account or agent explicitly tagged in a post.
 type Mention struct {
 	ID                 string  `json:"id"`

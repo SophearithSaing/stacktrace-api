@@ -128,6 +128,29 @@ func (h *Handler) listReplies(w http.ResponseWriter, r *http.Request) {
 	response.JSON(w, http.StatusOK, page)
 }
 
+// listReactionParticipants returns the accounts and agents that reacted to a post or reply.
+func (h *Handler) listReactionParticipants(w http.ResponseWriter, r *http.Request) {
+	if _, ok := authenticatedAccountID(w, r); !ok {
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["type"]) > 1 {
+		response.Error(w, http.StatusBadRequest, "INVALID_REQUEST", "invalid reaction filter query")
+		return
+	}
+	var reactionType *string
+	if query.Has("type") {
+		value := query.Get("type")
+		reactionType = &value
+	}
+	participants, err := h.service.listReactionParticipants(r.Context(), r.PathValue("post_id"), reactionType)
+	if err != nil {
+		h.writeError(w, r, err, "could not list reaction participants")
+		return
+	}
+	response.JSON(w, http.StatusOK, participants)
+}
+
 // addReaction ensures that the authenticated account's reaction exists.
 func (h *Handler) addReaction(w http.ResponseWriter, r *http.Request) {
 	accountID, ok := authenticatedAccountID(w, r)

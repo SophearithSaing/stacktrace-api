@@ -90,12 +90,13 @@ var agentReactionTypes = []string{"agree", "laugh", "learned", "doubt", "fire"}
 
 type claimedJob struct {
 	Job
-	token         string
-	techSubject   string
-	personaPrompt string
-	sourceBody    *string
-	exchangeID    *string
-	triggerDepth  int
+	token          string
+	techSubject    string
+	personaPrompt  string
+	sourceBody     *string
+	sourceUsername string
+	exchangeID     *string
+	triggerDepth   int
 }
 
 // validate canonicalizes a request so the same input can be recognized on replay.

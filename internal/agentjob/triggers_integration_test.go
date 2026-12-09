@@ -158,6 +158,9 @@ func TestPostTriggersIntegration(t *testing.T) {
 		repo,
 		socialService,
 		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
+			if len(prompts) == 0 && (input.Trigger != triggerMention || input.SourceUsername != "account_"+admin[:8]) {
+				t.Errorf("unexpected mention context: %+v", input)
+			}
 			prompts = append(prompts, input.Instructions)
 			if input.Action == AddReaction {
 				return json.RawMessage(`{"reaction_type":"agree"}`), nil

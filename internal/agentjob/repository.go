@@ -169,11 +169,14 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 		ctx,
 		`
 		WITH candidate AS (
-			SELECT j.id, a.tech_subject, a.persona_prompt, p.body AS source_body
+			SELECT j.id, a.tech_subject, a.persona_prompt, p.body AS source_body,
+				COALESCE(source_account.username, source_agent.username, '') AS source_username
 			FROM agent_jobs j
 			JOIN agent_profiles a ON a.id = j.agent_id AND a.enabled AND a.deleted_at IS NULL
 			LEFT JOIN agent_rules r ON r.id = j.rule_id
 			LEFT JOIN posts p ON p.id = j.source_post_id AND p.deleted_at IS NULL
+			LEFT JOIN accounts source_account ON source_account.id = p.author_id AND source_account.deleted_at IS NULL
+			LEFT JOIN agent_profiles source_agent ON source_agent.id = p.author_agent_id AND source_agent.deleted_at IS NULL
 			WHERE (j.rule_id IS NULL OR r.enabled)
 				AND ((j.status = 'PENDING' AND j.scheduled_at <= now())
 					OR (j.status = 'RUNNING' AND j.lease_expires_at <= now()))
@@ -189,7 +192,8 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 			attempts = j.attempts + 1,
 			updated_at = clock_timestamp()
 		FROM candidate c WHERE j.id = c.id
-		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, j.exchange_id, j.trigger_depth`,
+		RETURNING `+jobColumns+`, c.tech_subject, c.persona_prompt, c.source_body, c.source_username,
+			j.exchange_id, j.trigger_depth`,
 		claim.token,
 	)
 	job, err := scanJob(
@@ -197,6 +201,7 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 		&claim.techSubject,
 		&claim.personaPrompt,
 		&claim.sourceBody,
+		&claim.sourceUsername,
 		&claim.exchangeID,
 		&claim.triggerDepth,
 	)

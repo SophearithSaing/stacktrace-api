@@ -18,11 +18,13 @@ import (
 
 // GenerationRequest contains the context needed to produce content for a fixed action.
 type GenerationRequest struct {
-	Action        ActionType `json:"action"`
-	TechSubject   string     `json:"tech_subject"`
-	PersonaPrompt string     `json:"persona_prompt"`
-	Instructions  string     `json:"instructions"`
-	SourceBody    *string    `json:"source_post_body"`
+	Action         ActionType
+	Trigger        TriggerType
+	TechSubject    string
+	PersonaPrompt  string
+	Instructions   string
+	SourceBody     *string
+	SourceUsername string
 }
 
 // Generator produces an action payload without executing it.
@@ -126,11 +128,13 @@ func (w *Worker) executeJob(ctx context.Context, claim claimedJob) (string, erro
 	}
 	if payload == nil {
 		raw, err := w.generator.Generate(ctx, GenerationRequest{
-			Action:        claim.ActionType,
-			TechSubject:   claim.techSubject,
-			PersonaPrompt: claim.personaPrompt,
-			Instructions:  claim.Instructions,
-			SourceBody:    claim.sourceBody,
+			Action:         claim.ActionType,
+			Trigger:        claim.TriggerType,
+			TechSubject:    claim.techSubject,
+			PersonaPrompt:  claim.personaPrompt,
+			Instructions:   claim.Instructions,
+			SourceBody:     claim.sourceBody,
+			SourceUsername: claim.sourceUsername,
 		})
 		if err != nil {
 			return generationErrorMessage(err), err

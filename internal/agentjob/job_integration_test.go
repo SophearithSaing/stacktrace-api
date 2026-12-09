@@ -73,7 +73,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 			case CreatePost:
 				return json.RawMessage(`{"body":"Agent root","mentioned_account_ids":["` + user + `"]}`), nil
 			case CreateReply:
-				if input.SourceBody == nil || *input.SourceBody != "Agent root" {
+				if input.SourceBody == nil || *input.SourceBody != "Agent root" || input.SourceUsername != "test_agent" {
 					return nil, fmt.Errorf("unexpected reply context: %+v", input)
 				}
 				return json.RawMessage(`{"body":"Agent reply"}`), nil

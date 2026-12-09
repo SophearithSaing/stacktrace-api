@@ -74,7 +74,12 @@ func TestTogetherGenerate(t *testing.T) {
 				if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-key" {
 					t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
 				}
-				var request togetherRequest
+				var request struct {
+					togetherRequest
+					Reasoning struct {
+						Enabled *bool `json:"enabled"`
+					} `json:"reasoning"`
+				}
 				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 					t.Error(err)
 					return
@@ -86,6 +91,9 @@ func TestTogetherGenerate(t *testing.T) {
 					!strings.Contains(string(format.JSONSchema.Schema), tt.schema) || len(request.Messages) != 2 {
 					t.Errorf("unexpected chat request: %+v", request)
 					return
+				}
+				if enabled := request.Reasoning.Enabled; enabled == nil || *enabled {
+					t.Error("expected the request to explicitly disable reasoning")
 				}
 
 				system := request.Messages[0]

@@ -96,10 +96,15 @@ type togetherResponseFormat struct {
 	JSONSchema togetherSchema `json:"json_schema"`
 }
 
+type togetherReasoning struct {
+	Enabled bool `json:"enabled"`
+}
+
 type togetherRequest struct {
 	Model          string                 `json:"model"`
 	Messages       []togetherMessage      `json:"messages"`
 	MaxTokens      int                    `json:"max_tokens"`
+	Reasoning      togetherReasoning      `json:"reasoning"`
 	ResponseFormat togetherResponseFormat `json:"response_format"`
 }
 
@@ -127,6 +132,7 @@ func (c *TogetherClient) Generate(ctx context.Context, input GenerationRequest) 
 			{Role: "user", Content: prompt},
 		},
 		MaxTokens: c.maxTokens,
+		Reasoning: togetherReasoning{Enabled: false},
 		ResponseFormat: togetherResponseFormat{
 			Type: "json_schema",
 			JSONSchema: togetherSchema{

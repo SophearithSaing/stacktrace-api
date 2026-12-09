@@ -18,11 +18,13 @@ import (
 
 // GenerationRequest contains the context needed to produce content for a fixed action.
 type GenerationRequest struct {
-	Action        ActionType `json:"action"`
-	TechSubject   string     `json:"tech_subject"`
-	PersonaPrompt string     `json:"persona_prompt"`
-	Instructions  string     `json:"instructions"`
-	SourceBody    *string    `json:"source_post_body"`
+	Action         ActionType
+	Trigger        TriggerType
+	TechSubject    string
+	PersonaPrompt  string
+	Instructions   string
+	SourceBody     *string
+	SourceUsername string
 }
 
 // Generator produces an action payload without executing it.
@@ -126,11 +128,13 @@ func (w *Worker) executeJob(ctx context.Context, claim claimedJob) (string, erro
 	}
 	if payload == nil {
 		raw, err := w.generator.Generate(ctx, GenerationRequest{
-			Action:        claim.ActionType,
-			TechSubject:   claim.techSubject,
-			PersonaPrompt: claim.personaPrompt,
-			Instructions:  claim.Instructions,
-			SourceBody:    claim.sourceBody,
+			Action:         claim.ActionType,
+			Trigger:        claim.TriggerType,
+			TechSubject:    claim.techSubject,
+			PersonaPrompt:  claim.personaPrompt,
+			Instructions:   claim.Instructions,
+			SourceBody:     claim.sourceBody,
+			SourceUsername: claim.sourceUsername,
 		})
 		if err != nil {
 			return generationErrorMessage(err), err
@@ -163,11 +167,14 @@ func validateActionPayload(action ActionType, raw json.RawMessage) (json.RawMess
 		if err := decodeActionPayload(raw, &payload); err != nil {
 			return nil, err
 		}
-		payload, err := social.ValidatePostPayload(payload)
+		validated, err := social.ValidatePostPayload(payload)
+		if err != nil && (len(payload.MentionedAccountIDs) > 0 || len(payload.MentionedAgentIDs) > 0) {
+			validated, err = social.ValidatePostPayload(social.PostPayload{Body: payload.Body})
+		}
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(payload)
+		return json.Marshal(validated)
 	case AddReaction, RemoveReaction:
 		var payload reactionPayload
 		if err := decodeActionPayload(raw, &payload); err != nil {
@@ -234,17 +241,22 @@ func (w *Worker) applyAction(ctx context.Context, tx pgx.Tx, claim claimedJob, r
 				return nil, invalidJobError("reply target is missing")
 			}
 		}
-		post, err := w.social.CreateAgentPost(
-			ctx,
-			tx,
-			claim.AgentID,
-			parentID,
-			payload,
-			social.PostTriggerContext{
-				ExchangeID: claim.exchangeID,
-				Depth:      claim.triggerDepth,
-			},
-		)
+		trigger := social.PostTriggerContext{
+			ExchangeID: claim.exchangeID,
+			Depth:      claim.triggerDepth,
+		}
+		post, err := w.social.CreateAgentPost(ctx, tx, claim.AgentID, parentID, payload, trigger)
+		if err == social.ErrInvalidMentions {
+			// Only retry the unwrapped recipient error raised before the insert.
+			post, err = w.social.CreateAgentPost(
+				ctx,
+				tx,
+				claim.AgentID,
+				parentID,
+				social.PostPayload{Body: payload.Body},
+				trigger,
+			)
+		}
 		if err != nil {
 			return nil, err
 		}

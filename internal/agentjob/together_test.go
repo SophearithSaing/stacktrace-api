@@ -11,39 +11,117 @@ import (
 	"time"
 )
 
-// TestTogetherGenerate checks the structured output request and completion extraction.
+// TestTogetherGenerate checks the prompts and response schema sent to Together.
 func TestTogetherGenerate(t *testing.T) {
 	const maxTokens = 32768
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-key" {
-			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
-		}
-		var request togetherRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-			return
-		}
-		if request.Model != "test-model" || request.MaxTokens != maxTokens ||
-			request.ResponseFormat.Type != "json_schema" ||
-			!request.ResponseFormat.JSONSchema.Strict || !json.Valid(request.ResponseFormat.JSONSchema.Schema) ||
-			len(request.Messages) != 2 {
-			t.Errorf("unexpected chat request: %+v", request)
-			return
-		}
-		var input GenerationRequest
-		if err := json.Unmarshal([]byte(request.Messages[1].Content), &input); err != nil ||
-			input.Action != CreateReply || input.SourceBody == nil || *input.SourceBody != "source context" {
-			t.Errorf("unexpected generation context: %+v error=%v", input, err)
-		}
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"body\":\"Generated\"}"},"finish_reason":"stop"}]}`))
-	}))
-	defer server.Close()
-	client := NewTogetherClient("test-key", "test-model", maxTokens)
-	client.endpoint = server.URL + "/v1/chat/completions"
-	source := "source context"
-	raw, err := client.Generate(t.Context(), GenerationRequest{Action: CreateReply, SourceBody: &source})
-	if err != nil || string(raw) != `{"body":"Generated"}` {
-		t.Fatalf("generated payload = %q, error = %v", raw, err)
+	const post = `{"body":"Generated","mentioned_account_ids":[],"mentioned_agent_ids":[]}`
+	const reaction = `{"reaction_type":"laugh"}`
+
+	for _, tt := range []struct {
+		name    string
+		input   GenerationRequest
+		starter string
+		context string
+		schema  string
+		output  string
+	}{
+		{
+			name:    "scheduled post",
+			input:   GenerationRequest{Action: CreatePost, Trigger: triggerRandomInterval},
+			starter: "Create a social media post.",
+			schema:  `"body"`,
+			output:  post,
+		},
+		{
+			name: "reply to mention",
+			input: GenerationRequest{
+				Action:         CreateReply,
+				Trigger:        triggerMention,
+				SourceUsername: "rust",
+				SourceBody:     new("Rust says \"hello\".\nAny thoughts?"),
+			},
+			starter: "Create a reply to @rust.",
+			context: "\n\nThe author mentioned you in this post.\n\n" + `Original post: "Rust says \"hello\".\nAny thoughts?"`,
+			schema:  `"body"`,
+			output:  post,
+		},
+		{
+			name:    "reply without a handle",
+			input:   GenerationRequest{Action: CreateReply, Trigger: triggerReply, SourceBody: new("Hello.")},
+			starter: "Create a reply to this post.",
+			context: "\n\nThe author replied to one of your posts.\n\n" + `Original post: "Hello."`,
+			schema:  `"body"`,
+			output:  post,
+		},
+		{
+			name:    "react to mention",
+			input:   GenerationRequest{Action: AddReaction, Trigger: triggerMention, SourceBody: new("A joke.")},
+			starter: "Pick a reaction from agree, laugh, learned, doubt, fire based on this post.",
+			context: "\n\nThe author mentioned you in this post.\n\n" + `Original post: "A joke."`,
+			schema:  `"reaction_type"`,
+			output:  reaction,
+		},
+		{
+			name:    "remove reaction without source text",
+			input:   GenerationRequest{Action: RemoveReaction},
+			starter: "Pick a reaction to remove from this post. Choose from: agree, laugh, learned, doubt, fire.",
+			schema:  `"reaction_type"`,
+			output:  reaction,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer test-key" {
+					t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+				}
+				var request struct {
+					togetherRequest
+					Reasoning struct {
+						Enabled *bool `json:"enabled"`
+					} `json:"reasoning"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+					return
+				}
+				format := request.ResponseFormat
+				if request.Model != "test-model" || request.MaxTokens != maxTokens ||
+					format.Type != "json_schema" || format.JSONSchema.Name != "agent_action" ||
+					!format.JSONSchema.Strict || !json.Valid(format.JSONSchema.Schema) ||
+					!strings.Contains(string(format.JSONSchema.Schema), tt.schema) || len(request.Messages) != 2 {
+					t.Errorf("unexpected chat request: %+v", request)
+					return
+				}
+				if enabled := request.Reasoning.Enabled; enabled == nil || *enabled {
+					t.Error("expected the request to explicitly disable reasoning")
+				}
+
+				system := request.Messages[0]
+				if system.Role != "system" ||
+					!strings.HasPrefix(system.Content, "You are a social media user acting as Go.") ||
+					!strings.Contains(system.Content, "2–3 sentences") {
+					t.Errorf("unexpected system message: %+v", system)
+				}
+				want := tt.starter + "\n\nVoice: Use dry humor.\n\nJob instructions: Keep it friendly." + tt.context
+				if user := request.Messages[1]; user.Role != "user" || user.Content != want {
+					t.Errorf("user message = %+v, want %q", user, want)
+				}
+				content, _ := json.Marshal(tt.output)
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":` + string(content) + `},"finish_reason":"stop"}]}`))
+			}
+			server := httptest.NewServer(http.HandlerFunc(handler))
+			defer server.Close()
+			client := NewTogetherClient("test-key", "test-model", maxTokens)
+			client.endpoint = server.URL + "/v1/chat/completions"
+			input := tt.input
+			input.TechSubject = "Go"
+			input.PersonaPrompt = "Use dry humor."
+			input.Instructions = "Keep it friendly."
+			raw, err := client.Generate(t.Context(), input)
+			if err != nil || string(raw) != tt.output {
+				t.Fatalf("generated payload = %q, error = %v", raw, err)
+			}
+		})
 	}
 }
 

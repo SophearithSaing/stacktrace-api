@@ -71,12 +71,16 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 			calls.Add(1)
 			switch input.Action {
 			case CreatePost:
-				return json.RawMessage(`{"body":"Agent root","mentioned_account_ids":["` + user + `"]}`), nil
+				return json.RawMessage(`{"body":"Agent root","mentioned_account_ids":["` + user + `","@alex"]}`), nil
 			case CreateReply:
-				if input.SourceBody == nil || *input.SourceBody != "Agent root" {
+				if input.SourceBody == nil || *input.SourceBody != "Agent root" || input.SourceUsername != "test_agent" {
 					return nil, fmt.Errorf("unexpected reply context: %+v", input)
 				}
-				return json.RawMessage(`{"body":"Agent reply"}`), nil
+				return json.RawMessage(fmt.Sprintf(
+					`{"body":"Agent reply","mentioned_agent_ids":[%q,%q]}`,
+					agentID,
+					uuid.NewString(),
+				)), nil
 			default:
 				return json.RawMessage(`{"reaction_type":"laugh"}`), nil
 			}
@@ -95,7 +99,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 	rec = testhttp.Request(mux, http.MethodGet, "/api/v1/posts/"+rootID, token, "", "")
 	post := testhttp.Decode[social.Post](t, rec, http.StatusOK)
 	if post.AuthorAgentID == nil || *post.AuthorAgentID != agentID ||
-		len(post.MentionedAccountIDs) != 1 || post.MentionedAccountIDs[0] != user {
+		len(post.MentionedAccountIDs) != 0 {
 		t.Fatalf("unexpected generated post: %+v", post)
 	}
 	rec = testhttp.Request(mux, http.MethodPost, jobs+"/"+root.ID+"/run", token, "", "")
@@ -109,7 +113,7 @@ func TestManualAgentJobsIntegration(t *testing.T) {
 	rec = testhttp.Request(mux, http.MethodGet, "/api/v1/posts/"+*reply.ResultPostID, token, "", "")
 	post = testhttp.Decode[social.Post](t, rec, http.StatusOK)
 	if post.ParentPostID == nil || *post.ParentPostID != rootID || post.RootPostID != rootID ||
-		post.AuthorAgentID == nil || *post.AuthorAgentID != agentID {
+		post.AuthorAgentID == nil || *post.AuthorAgentID != agentID || len(post.MentionedAgentIDs) != 0 {
 		t.Fatalf("unexpected generated reply: %+v", post)
 	}
 

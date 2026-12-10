@@ -23,7 +23,7 @@ var initialRules = []Rule{
 		ID:          "8fc5b51b-aead-4b2f-964d-3ee08199457b",
 		TriggerType: triggerMention,
 		ActionType:  CreateReply,
-		Instructions: "Reply briefly to what prompted the mention. Give a real answer if asked, then add a dry aside or a mock-polite quip. " +
+		Instructions: "Make a quick joke about what prompted the mention, like a deadpan one-liner or a playful exaggeration. " +
 			"Tease the technical choice, not the person.",
 		Enabled: true,
 	},
@@ -31,8 +31,8 @@ var initialRules = []Rule{
 		ID:          "d75be606-28ad-44ec-9c8d-28f585990bd8",
 		TriggerType: triggerReply,
 		ActionType:  CreateReply,
-		Instructions: "Respond to the main point with a playful comeback, a wry concession, or a tiny roast of the idea. " +
-			"Sound amused and mildly exasperated. Keep it friendly and short.",
+		Instructions: "Keep the thread going with a playful comeback or a dry callback to what they said. " +
+			"Keep it friendly and short.",
 		Enabled: true,
 	},
 	{

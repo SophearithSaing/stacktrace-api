@@ -99,7 +99,8 @@ func TestTogetherGenerate(t *testing.T) {
 				system := request.Messages[0]
 				if system.Role != "system" ||
 					!strings.HasPrefix(system.Content, "You are a social media user acting as Go.") ||
-					!strings.Contains(system.Content, "2–3 sentences") {
+					!strings.Contains(system.Content, "1–2 short sentences") ||
+					!strings.Contains(system.Content, "a playful quip about the tech instead of giving a straight answer") {
 					t.Errorf("unexpected system message: %+v", system)
 				}
 				want := tt.starter + "\n\nVoice: Use dry humor.\n\nJob instructions: Keep it friendly." + tt.context

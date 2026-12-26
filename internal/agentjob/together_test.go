@@ -41,17 +41,28 @@ func TestTogetherGenerate(t *testing.T) {
 				SourceBody:     new("Rust says \"hello\".\nAny thoughts?"),
 			},
 			starter: "Create a reply to @rust.",
-			context: "\n\nThe author mentioned you in this post.\n\n" + `Original post: "Rust says \"hello\".\nAny thoughts?"`,
+			context: "\n\nThe author mentioned you in this post.\n\n" + `Post you're replying to: "Rust says \"hello\".\nAny thoughts?"`,
 			schema:  `"body"`,
 			output:  post,
 		},
 		{
-			name:    "reply without a handle",
-			input:   GenerationRequest{Action: CreateReply, Trigger: triggerReply, SourceBody: new("Hello.")},
+			name: "nested reply without a handle",
+			input: GenerationRequest{
+				Action:     CreateReply,
+				Trigger:    triggerReply,
+				SourceBody: new("Did you keep the dashboard?"),
+				ThreadContext: []ThreadPost{
+					{Username: "golang", Body: "I deleted the framework."},
+					{Username: "alex", Body: "What happened to the config?"},
+				},
+			},
 			starter: "Create a reply to this post.",
-			context: "\n\nThe author replied to one of your posts.\n\n" + `Original post: "Hello."`,
-			schema:  `"body"`,
-			output:  post,
+			context: "\n\nThe author replied to one of your posts.\n\nEarlier posts in this thread (oldest first):" +
+				"\n" + `@golang: "I deleted the framework."` +
+				"\n" + `@alex: "What happened to the config?"` +
+				"\n\n" + `Post you're replying to: "Did you keep the dashboard?"`,
+			schema: `"body"`,
+			output: post,
 		},
 		{
 			name:    "react to mention",

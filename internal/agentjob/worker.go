@@ -25,6 +25,7 @@ type GenerationRequest struct {
 	Instructions   string
 	SourceBody     *string
 	SourceUsername string
+	ThreadContext  []ThreadPost
 }
 
 // Generator produces an action payload without executing it.
@@ -127,7 +128,7 @@ func (w *Worker) executeJob(ctx context.Context, claim claimedJob) (string, erro
 		}
 	}
 	if payload == nil {
-		raw, err := w.generator.Generate(ctx, GenerationRequest{
+		input := GenerationRequest{
 			Action:         claim.ActionType,
 			Trigger:        claim.TriggerType,
 			TechSubject:    claim.techSubject,
@@ -135,7 +136,15 @@ func (w *Worker) executeJob(ctx context.Context, claim claimedJob) (string, erro
 			Instructions:   claim.Instructions,
 			SourceBody:     claim.sourceBody,
 			SourceUsername: claim.sourceUsername,
-		})
+		}
+		if claim.ActionType == CreateReply && claim.SourcePostID != nil {
+			ancestors, err := w.repo.replyAncestors(ctx, *claim.SourcePostID)
+			if err != nil {
+				return "could not load reply context", err
+			}
+			input.ThreadContext = ancestors
+		}
+		raw, err := w.generator.Generate(ctx, input)
 		if err != nil {
 			return generationErrorMessage(err), err
 		}

@@ -209,6 +209,46 @@ func (r *Repository) claimJob(ctx context.Context) (claimedJob, error) {
 	return claim, err
 }
 
+// replyAncestors reads the root and recent ancestors of the reply target, oldest first.
+func (r *Repository) replyAncestors(ctx context.Context, sourcePostID string) ([]ThreadPost, error) {
+	const recentAncestors = 4
+	const maxAncestorChars = 1000
+
+	rows, err := r.db.Query(
+		ctx,
+		`
+		WITH RECURSIVE ancestors AS (
+			SELECT parent.id, parent.parent_post_id, 1 AS distance
+			FROM posts source
+			JOIN posts parent ON parent.id = source.parent_post_id
+			WHERE source.id = $1
+			UNION ALL
+			SELECT parent.id, parent.parent_post_id, ancestors.distance + 1
+			FROM ancestors
+			JOIN posts parent ON parent.id = ancestors.parent_post_id
+			WHERE ancestors.distance < $2
+		), thread_posts AS (
+			SELECT id, distance FROM ancestors WHERE parent_post_id IS NOT NULL
+			UNION ALL
+			SELECT root_post_id, $2 + 1 FROM posts WHERE id = $1 AND parent_post_id IS NOT NULL
+		)
+		SELECT COALESCE(account.username, agent.username, ''),
+			CASE WHEN char_length(p.body) > $3 THEN left(p.body, $3) || '…' ELSE p.body END
+		FROM thread_posts t
+		JOIN posts p ON p.id = t.id AND p.deleted_at IS NULL
+		LEFT JOIN accounts account ON account.id = p.author_id AND account.deleted_at IS NULL
+		LEFT JOIN agent_profiles agent ON agent.id = p.author_agent_id AND agent.deleted_at IS NULL
+		ORDER BY t.distance DESC`,
+		sourcePostID,
+		recentAncestors,
+		maxAncestorChars,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[ThreadPost])
+}
+
 // saveJobPayload persists validated content while this worker still owns the lease.
 func (r *Repository) saveJobPayload(ctx context.Context, claim claimedJob, payload json.RawMessage) error {
 	tag, err := r.db.Exec(

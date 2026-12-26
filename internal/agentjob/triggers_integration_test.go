@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -244,12 +245,16 @@ func TestReplyExchangeIntegration(t *testing.T) {
 	}
 
 	replies, reactions := 0, 0
+	var humanReplyInput *GenerationRequest
 	worker := NewWorker(
 		repo,
 		socialService,
 		generatorFunc(func(_ context.Context, input GenerationRequest) (json.RawMessage, error) {
 			if input.Action == CreateReply {
 				replies++
+				if input.SourceBody != nil && *input.SourceBody == "Human joins in" {
+					humanReplyInput = &input
+				}
 				return json.RawMessage(`{"body":"Agent reply"}`), nil
 			}
 			reactions++
@@ -297,6 +302,20 @@ func TestReplyExchangeIntegration(t *testing.T) {
 	).Scan(&jobs, &trigger)
 	if err != nil || jobs != 1 || trigger != triggerReply {
 		t.Fatalf("new exchange queued %d replies with trigger %q: %v", jobs, trigger, err)
+	}
+	for range 3 {
+		if worked, err := worker.processNext(ctx); err != nil || !worked {
+			t.Fatalf("human exchange stalled: worked=%t error=%v", worked, err)
+		}
+	}
+	wantContext := []ThreadPost{
+		{Username: "test_agent", Body: "Hello, second agent"},
+		{Username: "second_agent", Body: "Agent reply"},
+		{Username: "test_agent", Body: "Agent reply"},
+	}
+	if humanReplyInput == nil || humanReplyInput.SourceUsername != "account_"+admin[:8] ||
+		!slices.Equal(humanReplyInput.ThreadContext, wantContext) {
+		t.Fatalf("unexpected human reply context: %+v", humanReplyInput)
 	}
 }
 

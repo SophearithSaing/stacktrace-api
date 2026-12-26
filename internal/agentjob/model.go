@@ -86,6 +86,12 @@ type reactionPayload struct {
 	ReactionType string `json:"reaction_type"`
 }
 
+// ThreadPost is an earlier post shown as context when generating a reply.
+type ThreadPost struct {
+	Username string
+	Body     string
+}
+
 var agentReactionTypes = []string{"agree", "laugh", "learned", "doubt", "fire"}
 
 type claimedJob struct {
